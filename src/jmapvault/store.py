@@ -1,0 +1,153 @@
+import hashlib
+import json
+import os
+import re
+import tempfile
+from collections.abc import Iterable
+from pathlib import Path
+from typing import Any
+
+from jmapvault.errors import JmapvaultError
+
+TRASH_DIR = ".trash"
+_SAFE_COMPONENT = re.compile(r"[A-Za-z0-9_-]+")
+_SAFE_NAME = re.compile(r"[A-Za-z0-9_.-]+")
+
+
+class CompressionUnavailableError(JmapvaultError):
+    pass
+
+
+def validate_component(value: str) -> str:
+    if not _SAFE_COMPONENT.fullmatch(value):
+        raise ValueError(f"unsafe path component {value!r}: expected [A-Za-z0-9_-]+")
+    return value
+
+
+def _validate_name(value: str) -> str:
+    if value in {".", ".."} or not _SAFE_NAME.fullmatch(value):
+        raise ValueError(f"unsafe file name {value!r}")
+    return value
+
+
+def _zstandard() -> Any:
+    try:
+        import zstandard
+    except ImportError:
+        return None
+    return zstandard
+
+
+def _fsync_directory(directory: Path) -> None:
+    fd = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def atomic_write_bytes(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_name, path)
+    except BaseException:
+        Path(temp_name).unlink(missing_ok=True)
+        raise
+    _fsync_directory(path.parent)
+
+
+def atomic_write_json(path: Path, value: Any) -> None:
+    text = json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False) + "\n"
+    atomic_write_bytes(path, text.encode())
+
+
+def atomic_write_jsonl(path: Path, rows: Iterable[Any]) -> None:
+    lines = [json.dumps(row, sort_keys=True, ensure_ascii=False) + "\n" for row in rows]
+    atomic_write_bytes(path, "".join(lines).encode())
+
+
+class Store:
+    """Filesystem layout under a backup destination; all returned paths are relative to it."""
+
+    def __init__(self, destination: Path) -> None:
+        self.destination = destination
+
+    def absolute(self, relpath: str) -> Path:
+        return self.destination / relpath
+
+    def mail_object_path(self, account_id: str, sha256: str, *, compressed: bool) -> str:
+        validate_component(account_id)
+        digest = validate_component(sha256)
+        suffix = ".eml.zst" if compressed else ".eml"
+        return f"{account_id}/mail/objects/{digest[:2]}/{digest[2:4]}/{digest}{suffix}"
+
+    def container_index_path(self, account_id: str, area: str, name: str) -> str:
+        return (
+            f"{validate_component(account_id)}/{_validate_name(area)}/{_validate_name(name)}.json"
+        )
+
+    def mail_index_path(self, account_id: str) -> str:
+        return f"{validate_component(account_id)}/mail/index.jsonl"
+
+    def contact_path(
+        self, account_id: str, address_book_id: str, contact_id: str, *, suffix: str = ".json"
+    ) -> str:
+        return self._object_path(account_id, "contacts", address_book_id, contact_id, suffix)
+
+    def event_path(
+        self, account_id: str, calendar_id: str, event_id: str, *, suffix: str = ".json"
+    ) -> str:
+        return self._object_path(account_id, "calendars", calendar_id, event_id, suffix)
+
+    def sieve_path(self, account_id: str, script_id: str) -> str:
+        return f"{validate_component(account_id)}/sieve/{validate_component(script_id)}.sieve"
+
+    def settings_path(self, account_id: str, name: str) -> str:
+        return f"{validate_component(account_id)}/settings/{validate_component(name)}.json"
+
+    def _object_path(
+        self, account_id: str, area: str, container_id: str, object_id: str, suffix: str
+    ) -> str:
+        return (
+            f"{validate_component(account_id)}/{area}/{validate_component(container_id)}/"
+            f"{validate_component(object_id)}{_validate_name(suffix)}"
+        )
+
+    def put_blob(self, account_id: str, data: bytes, *, compress: bool) -> tuple[str, str]:
+        digest = hashlib.sha256(data).hexdigest()
+        for compressed in (False, True):
+            existing = self.mail_object_path(account_id, digest, compressed=compressed)
+            if self.absolute(existing).exists():
+                return digest, existing
+        relpath = self.mail_object_path(account_id, digest, compressed=compress)
+        payload = data
+        if compress:
+            zstandard = _zstandard()
+            if zstandard is None:
+                raise CompressionUnavailableError(
+                    "zstd compression requested but the 'zstandard' package is missing; "
+                    "install jmapvault[zstd]"
+                )
+            payload = zstandard.ZstdCompressor().compress(data)
+        atomic_write_bytes(self.absolute(relpath), payload)
+        return digest, relpath
+
+    def move_to_trash(self, relpath: str) -> str | None:
+        parts = Path(relpath).parts
+        if Path(relpath).is_absolute() or ".." in parts or len(parts) < 2:
+            raise ValueError(f"unsafe relative path {relpath!r}")
+        source = self.absolute(relpath)
+        if not source.exists():
+            return None
+        trashed = "/".join([parts[0], TRASH_DIR, *parts[1:]])
+        target = self.absolute(trashed)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.replace(source, target)
+        _fsync_directory(target.parent)
+        _fsync_directory(source.parent)
+        return trashed

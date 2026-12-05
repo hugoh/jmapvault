@@ -1,0 +1,150 @@
+import sqlite3
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import pytest
+
+from jmapvault.state import MIGRATIONS, StateDB
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = datetime(2026, 12, 5, 10, 0, 0, tzinfo=UTC)
+
+    def __call__(self) -> datetime:
+        return self.now
+
+    def advance(self, **kwargs: float) -> None:
+        self.now += timedelta(**kwargs)
+
+
+@pytest.fixture
+def clock() -> FakeClock:
+    return FakeClock()
+
+
+@pytest.fixture
+def db(tmp_path: Path, clock: FakeClock):
+    with StateDB(tmp_path / ".jmapvault" / "state.db", clock=clock) as state:
+        yield state
+
+
+def test_creates_wal_database_with_user_version(tmp_path: Path):
+    path = tmp_path / ".jmapvault" / "state.db"
+    with StateDB(path):
+        pass
+    connection = sqlite3.connect(path)
+    assert connection.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
+    assert connection.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
+
+
+def test_migrations_run_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    path = tmp_path / "state.db"
+    calls: list[int] = []
+
+    def extra(connection: sqlite3.Connection) -> None:
+        calls.append(1)
+        connection.execute("CREATE TABLE extra (x)")
+
+    with StateDB(path):
+        pass
+    monkeypatch.setattr("jmapvault.state.MIGRATIONS", [*MIGRATIONS, extra])
+    with StateDB(path):
+        pass
+    with StateDB(path) as state:
+        version = state.schema_version
+    assert calls == [1]
+    assert version == len(MIGRATIONS) + 1
+
+
+def test_refuses_newer_schema(tmp_path: Path):
+    path = tmp_path / "state.db"
+    connection = sqlite3.connect(path)
+    connection.execute("PRAGMA user_version = 99")
+    connection.close()
+    with pytest.raises(RuntimeError, match="newer"):
+        StateDB(path)
+
+
+def test_sync_state_roundtrip(db: StateDB, clock: FakeClock):
+    assert db.get_sync_state("a1", "Email") is None
+    db.set_sync_state("a1", "Email", "s1")
+    db.set_sync_state("a1", "Email", "s2")
+    assert db.get_sync_state("a1", "Email") == "s2"
+    assert db.get_sync_state("a2", "Email") is None
+    [row] = db.list_sync_states()
+    assert (row.account_id, row.data_type, row.state) == ("a1", "Email", "s2")
+    assert row.updated_at == "2026-12-05T10:00:00Z"
+
+
+def test_upsert_item_keeps_first_seen_and_revives(db: StateDB, clock: FakeClock):
+    db.upsert_item("a1", "Email", "e1", path="p1", sha256="h1", meta={"k": ["$seen"]})
+    clock.advance(hours=1)
+    db.tombstone_items("a1", "Email", ["e1"])
+    clock.advance(hours=1)
+    db.upsert_item("a1", "Email", "e1", path="p1", sha256="h1", meta={"k": []})
+    item = db.get_item("a1", "Email", "e1")
+    assert item is not None
+    assert item.first_seen == "2026-12-05T10:00:00Z"
+    assert item.last_seen == "2026-12-05T12:00:00Z"
+    assert item.deleted_at is None
+    assert item.meta == {"k": []}
+
+
+def test_find_by_sha256_prefers_live(db: StateDB):
+    db.upsert_item("a1", "Email", "e1", path="p", sha256="h", meta={})
+    db.upsert_item("a2", "Email", "e2", path="q", sha256="h", meta={})
+    db.tombstone_items("a1", "Email", ["e1"])
+    found = db.find_item_by_sha256("h")
+    assert found is not None
+    assert found.item_id == "e2"
+    assert db.find_item_by_sha256("missing") is None
+
+
+def test_live_ids_and_tombstones(db: StateDB, clock: FakeClock):
+    for item_id in ("e1", "e2", "e3"):
+        db.upsert_item("a1", "Email", item_id, path=item_id, sha256=item_id, meta={})
+    assert db.tombstone_items("a1", "Email", ["e1", "e2", "nope"]) == 2
+    assert db.tombstone_items("a1", "Email", ["e1"]) == 0
+    assert db.live_item_ids("a1", "Email") == {"e3"}
+    assert db.tombstone_counts() == {("a1", "Email"): 2}
+    assert db.live_counts() == {("a1", "Email"): 1}
+    assert db.tombstones_older_than(30) == []
+    clock.advance(days=31)
+    assert {i.item_id for i in db.tombstones_older_than(30)} == {"e1", "e2"}
+    db.purge_item("a1", "Email", "e1")
+    assert db.get_item("a1", "Email", "e1") is None
+
+
+def test_transaction_rolls_back_items_and_state(db: StateDB):
+    db.set_sync_state("a1", "Email", "old")
+    with pytest.raises(ValueError, match="boom"), db.transaction():
+        db.upsert_item("a1", "Email", "e1", path="p", sha256="h", meta={})
+        db.set_sync_state("a1", "Email", "new")
+        raise ValueError("boom")
+    assert db.get_item("a1", "Email", "e1") is None
+    assert db.get_sync_state("a1", "Email") == "old"
+
+
+def test_transaction_commits(db: StateDB):
+    with db.transaction():
+        db.upsert_item("a1", "Email", "e1", path="p", sha256="h", meta={})
+        db.set_sync_state("a1", "Email", "new")
+    assert db.get_item("a1", "Email", "e1") is not None
+    assert db.get_sync_state("a1", "Email") == "new"
+
+
+def test_runs(db: StateDB, clock: FakeClock):
+    first = db.begin_run(dry_run=False)
+    clock.advance(seconds=5)
+    db.finish_run(first, exit_code=1, stats={"mail": {"new": 2}}, errors=[{"message": "x"}])
+    second = db.begin_run(dry_run=True)
+    runs = db.recent_runs(limit=5)
+    assert [r.id for r in runs] == [second, first]
+    assert runs[0].finished_at is None
+    assert runs[0].dry_run is True
+    assert runs[1].exit_code == 1
+    assert runs[1].stats == {"mail": {"new": 2}}
+    assert runs[1].errors == [{"message": "x"}]
+    assert runs[1].finished_at == "2026-12-05T10:00:05Z"
+    assert len(db.recent_runs(limit=1)) == 1

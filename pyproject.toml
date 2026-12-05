@@ -24,6 +24,11 @@ dependencies = [
 jmapvault = "jmapvault.cli:app"
 jvault = "jmapvault.cli:app"
 
+[project.optional-dependencies]
+zstd = [
+  "zstandard>=0.26.0",
+]
+
 [dependency-groups]
 dev = ["pytest", "pytest-cov", "respx", "ruff", "ty"]
 

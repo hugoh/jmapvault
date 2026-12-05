@@ -29,6 +29,8 @@ from jmapvault.errors import JmapvaultError
 from jmapvault.exit_codes import ExitCode
 from jmapvault.meta import ensure_meta
 from jmapvault.session import connect
+from jmapvault.state import StateDB, state_db_path
+from jmapvault.status_view import render_status
 
 DEFAULT_PROFILE_NAME = "default"
 
@@ -94,9 +96,16 @@ def backup() -> None:
 
 
 @app.command()
-def status() -> None:
+def status(ctx: typer.Context) -> None:
     """Show the state of the backup."""
-    _stub("status")
+    profile = _load_profile(_options(ctx))
+    db_path = state_db_path(profile.destination)
+    console = Console()
+    if not db_path.exists():
+        console.print("No runs recorded yet.")
+        return
+    with StateDB(db_path) as db:
+        render_status(db, console)
 
 
 @app.command()
@@ -168,10 +177,18 @@ def auth_test(ctx: typer.Context) -> None:
     _with_session(_options(ctx), _print_session)
 
 
-def _with_session[T](options: Options, use: Callable[[Session], T]) -> T:
+def _load_profile(options: Options) -> ProfileConfig:
     try:
         config = load_config(options.config_path)
         _, profile = select_profile(config, options.profile_name)
+    except JmapvaultError as error:
+        raise _fail(str(error)) from error
+    return profile
+
+
+def _with_session[T](options: Options, use: Callable[[Session], T]) -> T:
+    profile = _load_profile(options)
+    try:
         auth = build_auth(profile)
         return anyio.run(_fetch_session, profile, auth, use)
     except JmapvaultError as error:

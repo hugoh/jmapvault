@@ -1,0 +1,326 @@
+import json
+import sqlite3
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import TracebackType
+from typing import Any, Self
+
+from jmapvault.meta import META_DIR
+
+STATE_DB_NAME = "state.db"
+
+Clock = Callable[[], datetime]
+Migration = Callable[[sqlite3.Connection], None]
+
+
+def state_db_path(destination: Path) -> Path:
+    return destination / META_DIR / STATE_DB_NAME
+
+
+def utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+def format_timestamp(moment: datetime) -> str:
+    return moment.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _migrate_v1(connection: sqlite3.Connection) -> None:
+    for statement in _SCHEMA_V1:
+        connection.execute(statement)
+
+
+_SCHEMA_V1 = (
+    """
+CREATE TABLE sync_state (
+          account_id TEXT NOT NULL,
+          data_type TEXT NOT NULL,
+          state TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (account_id, data_type)
+        )
+    """,
+    """
+CREATE TABLE items (
+          account_id TEXT NOT NULL,
+          data_type TEXT NOT NULL,
+          item_id TEXT NOT NULL,
+          path TEXT NOT NULL,
+          sha256 TEXT,
+          meta TEXT NOT NULL DEFAULT '{}',
+          first_seen TEXT NOT NULL,
+          last_seen TEXT NOT NULL,
+          deleted_at TEXT,
+          PRIMARY KEY (account_id, data_type, item_id)
+        )
+    """,
+    """
+CREATE INDEX items_sha256 ON items (sha256)
+    """,
+    """
+CREATE INDEX items_deleted_at ON items (deleted_at) WHERE deleted_at IS NOT NULL
+    """,
+    """
+CREATE TABLE runs (
+          id INTEGER PRIMARY KEY,
+          started_at TEXT NOT NULL,
+          finished_at TEXT,
+          dry_run INTEGER NOT NULL,
+          exit_code INTEGER,
+          stats TEXT,
+          errors TEXT
+        )
+    """,
+)
+
+
+MIGRATIONS: list[Migration] = [_migrate_v1]
+
+
+@dataclass(frozen=True)
+class SyncStateRow:
+    account_id: str
+    data_type: str
+    state: str
+    updated_at: str
+
+
+@dataclass(frozen=True)
+class Item:
+    account_id: str
+    data_type: str
+    item_id: str
+    path: str
+    sha256: str | None
+    meta: dict[str, Any]
+    first_seen: str
+    last_seen: str
+    deleted_at: str | None
+
+
+@dataclass(frozen=True)
+class RunRow:
+    id: int
+    started_at: str
+    finished_at: str | None
+    dry_run: bool
+    exit_code: int | None
+    stats: dict[str, Any]
+    errors: list[dict[str, Any]]
+
+
+def _item_from_row(row: sqlite3.Row) -> Item:
+    return Item(**{**dict(row), "meta": json.loads(row["meta"])})
+
+
+def _run_from_row(row: sqlite3.Row) -> RunRow:
+    return RunRow(
+        id=row["id"],
+        started_at=row["started_at"],
+        finished_at=row["finished_at"],
+        dry_run=bool(row["dry_run"]),
+        exit_code=row["exit_code"],
+        stats=json.loads(row["stats"] or "{}"),
+        errors=json.loads(row["errors"] or "[]"),
+    )
+
+
+class StateDB:
+    def __init__(self, path: Path, *, clock: Clock = utc_now) -> None:
+        self._clock = clock
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._connection = sqlite3.connect(path, isolation_level=None)
+        self._connection.row_factory = sqlite3.Row
+        try:
+            self._connection.execute("PRAGMA journal_mode = WAL")
+            self._connection.execute("PRAGMA synchronous = FULL")
+            self._migrate()
+        except BaseException:
+            self._connection.close()
+            raise
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        self.close()
+
+    def close(self) -> None:
+        self._connection.close()
+
+    @property
+    def schema_version(self) -> int:
+        return self._connection.execute("PRAGMA user_version").fetchone()[0]
+
+    def _migrate(self) -> None:
+        current = self.schema_version
+        if current > len(MIGRATIONS):
+            raise RuntimeError(
+                f"state database schema v{current} is newer than this jmapvault "
+                f"(supports v{len(MIGRATIONS)}); upgrade jmapvault"
+            )
+        for version, migration in enumerate(MIGRATIONS[current:], start=current + 1):
+            with self.transaction():
+                migration(self._connection)
+                self._connection.execute(f"PRAGMA user_version = {version}")
+
+    def _now(self) -> str:
+        return format_timestamp(self._clock())
+
+    @contextmanager
+    def transaction(self) -> Generator[None]:
+        self._connection.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except BaseException:
+            self._connection.execute("ROLLBACK")
+            raise
+        self._connection.execute("COMMIT")
+
+    def get_sync_state(self, account_id: str, data_type: str) -> str | None:
+        row = self._connection.execute(
+            "SELECT state FROM sync_state WHERE account_id = ? AND data_type = ?",
+            (account_id, data_type),
+        ).fetchone()
+        return row["state"] if row else None
+
+    def set_sync_state(self, account_id: str, data_type: str, state: str) -> None:
+        self._connection.execute(
+            "INSERT INTO sync_state (account_id, data_type, state, updated_at) "
+            "VALUES (?, ?, ?, ?) ON CONFLICT (account_id, data_type) "
+            "DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at",
+            (account_id, data_type, state, self._now()),
+        )
+
+    def list_sync_states(self) -> list[SyncStateRow]:
+        rows = self._connection.execute(
+            "SELECT * FROM sync_state ORDER BY account_id, data_type"
+        ).fetchall()
+        return [SyncStateRow(**dict(row)) for row in rows]
+
+    def upsert_item(
+        self,
+        account_id: str,
+        data_type: str,
+        item_id: str,
+        *,
+        path: str,
+        sha256: str | None,
+        meta: dict[str, Any],
+    ) -> None:
+        now = self._now()
+        self._connection.execute(
+            "INSERT INTO items (account_id, data_type, item_id, path, sha256, meta, "
+            "first_seen, last_seen, deleted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL) "
+            "ON CONFLICT (account_id, data_type, item_id) DO UPDATE SET "
+            "path = excluded.path, sha256 = excluded.sha256, meta = excluded.meta, "
+            "last_seen = excluded.last_seen, deleted_at = NULL",
+            (
+                account_id,
+                data_type,
+                item_id,
+                path,
+                sha256,
+                json.dumps(meta, sort_keys=True),
+                now,
+                now,
+            ),
+        )
+
+    def get_item(self, account_id: str, data_type: str, item_id: str) -> Item | None:
+        row = self._connection.execute(
+            "SELECT * FROM items WHERE account_id = ? AND data_type = ? AND item_id = ?",
+            (account_id, data_type, item_id),
+        ).fetchone()
+        return _item_from_row(row) if row else None
+
+    def find_item_by_sha256(self, sha256: str) -> Item | None:
+        row = self._connection.execute(
+            "SELECT * FROM items WHERE sha256 = ? "
+            "ORDER BY deleted_at IS NOT NULL, first_seen LIMIT 1",
+            (sha256,),
+        ).fetchone()
+        return _item_from_row(row) if row else None
+
+    def live_item_ids(self, account_id: str, data_type: str) -> set[str]:
+        rows = self._connection.execute(
+            "SELECT item_id FROM items "
+            "WHERE account_id = ? AND data_type = ? AND deleted_at IS NULL",
+            (account_id, data_type),
+        )
+        return {row["item_id"] for row in rows}
+
+    def tombstone_items(self, account_id: str, data_type: str, item_ids: list[str]) -> int:
+        now = self._now()
+        tombstoned = 0
+        for item_id in item_ids:
+            cursor = self._connection.execute(
+                "UPDATE items SET deleted_at = ? WHERE account_id = ? AND data_type = ? "
+                "AND item_id = ? AND deleted_at IS NULL",
+                (now, account_id, data_type, item_id),
+            )
+            tombstoned += cursor.rowcount
+        return tombstoned
+
+    def tombstones_older_than(self, days: int) -> list[Item]:
+        cutoff = format_timestamp(self._clock() - timedelta(days=days))
+        rows = self._connection.execute(
+            "SELECT * FROM items WHERE deleted_at IS NOT NULL AND deleted_at <= ? "
+            "ORDER BY deleted_at",
+            (cutoff,),
+        ).fetchall()
+        return [_item_from_row(row) for row in rows]
+
+    def purge_item(self, account_id: str, data_type: str, item_id: str) -> None:
+        self._connection.execute(
+            "DELETE FROM items WHERE account_id = ? AND data_type = ? AND item_id = ?",
+            (account_id, data_type, item_id),
+        )
+
+    def live_counts(self) -> dict[tuple[str, str], int]:
+        return self._counts("deleted_at IS NULL")
+
+    def tombstone_counts(self) -> dict[tuple[str, str], int]:
+        return self._counts("deleted_at IS NOT NULL")
+
+    def _counts(self, condition: str) -> dict[tuple[str, str], int]:
+        rows = self._connection.execute(
+            f"SELECT account_id, data_type, COUNT(*) AS n FROM items WHERE {condition} "
+            "GROUP BY account_id, data_type ORDER BY account_id, data_type"
+        )
+        return {(row["account_id"], row["data_type"]): row["n"] for row in rows}
+
+    def begin_run(self, *, dry_run: bool) -> int:
+        cursor = self._connection.execute(
+            "INSERT INTO runs (started_at, dry_run) VALUES (?, ?)",
+            (self._now(), int(dry_run)),
+        )
+        assert cursor.lastrowid is not None
+        return cursor.lastrowid
+
+    def finish_run(
+        self,
+        run_id: int,
+        *,
+        exit_code: int,
+        stats: dict[str, Any],
+        errors: list[dict[str, Any]],
+    ) -> None:
+        self._connection.execute(
+            "UPDATE runs SET finished_at = ?, exit_code = ?, stats = ?, errors = ? WHERE id = ?",
+            (self._now(), exit_code, json.dumps(stats), json.dumps(errors), run_id),
+        )
+
+    def recent_runs(self, limit: int = 5) -> list[RunRow]:
+        rows = self._connection.execute(
+            "SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,)
+        ).fetchall()
+        return [_run_from_row(row) for row in rows]

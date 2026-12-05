@@ -8,6 +8,7 @@ from typer.testing import CliRunner
 
 from jmapvault.cli import app
 from jmapvault.exit_codes import ExitCode
+from jmapvault.state import StateDB, state_db_path
 
 runner = CliRunner()
 
@@ -320,9 +321,31 @@ def test_discover_connection_failure_exits_2(config_path, destination, monkeypat
     assert result.exit_code == ExitCode.FATAL
 
 
-@pytest.mark.parametrize("command", ["backup", "status", "verify"])
+@pytest.mark.parametrize("command", ["backup", "verify"])
 def test_unimplemented_commands_exit_2(config_path, command):
     result = invoke(config_path, command)
 
     assert result.exit_code == ExitCode.FATAL
     assert "not implemented yet" in result.output
+
+
+def test_status_without_backup_reports_no_runs(config_path, destination):
+    invoke(config_path, *init_args(destination))
+
+    result = invoke(config_path, "status")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert "No runs recorded yet." in result.output
+    assert not state_db_path(destination).exists()
+
+
+def test_status_shows_recorded_runs(config_path, destination):
+    invoke(config_path, *init_args(destination))
+    with StateDB(state_db_path(destination)) as db:
+        run_id = db.begin_run(dry_run=False)
+        db.finish_run(run_id, exit_code=0, stats={}, errors=[])
+
+    result = invoke(config_path, "status")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert "No runs recorded yet." not in result.output
