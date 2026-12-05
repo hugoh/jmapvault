@@ -1,11 +1,22 @@
 [project]
 name = "jmapvault"
-version = "0.1.0"
 description = "Incremental backup of email, contacts, calendars and settings from a JMAP server"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "AGPL-3.0-only"
 license-files = ["LICENSE"]
+keywords = ["backup", "calendar", "contacts", "email", "jmap", "sieve"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: Console",
+  "Intended Audience :: System Administrators",
+  "Operating System :: POSIX",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Communications :: Email",
+  "Topic :: System :: Archiving :: Backup",
+]
 dependencies = [
   "anyio",
   "httpx",
@@ -20,6 +31,12 @@ dependencies = [
   "tomli-w>=1.2.0",
   "typer",
 ]
+dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://github.com/hugoh/jmapvault"
+Issues = "https://github.com/hugoh/jmapvault/issues"
+Releases = "https://github.com/hugoh/jmapvault/releases"
 
 [project.scripts]
 jmapvault = "jmapvault.cli:app"
@@ -41,8 +58,12 @@ dev = [
 ]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatch-vcs", "hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+source = "vcs"
+fallback-version = "0.0.0"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/jmapvault"]

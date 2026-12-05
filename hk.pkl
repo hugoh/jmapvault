@@ -11,6 +11,10 @@ local linters = new Mapping<String, Step> {
         check = "uv run pytest"
         profiles = List("ci")
     }
+    ["package-check"] {
+        check = "mise run package-check"
+        profiles = List("ci")
+    }
 }
 
 hooks {
