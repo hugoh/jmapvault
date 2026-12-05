@@ -64,9 +64,11 @@ account is the first of those URNs with a `primaryAccounts` entry.
 jmaplib facts the engine relies on: `client.call(name, args, account_id=...)`
 returns the typed response (`GetResponse.items/.state/.not_found`,
 `QueryResponse.ids/.total`) and raises `MethodError` (a `JMAPError`) for a
-method-level error; `client.download(blob_id, account_id=...)` returns bytes
-and raises `RequestError`/`TransportError` (also `JMAPError`) and retries
-transient failures itself; `Email/get` with more ids than `maxObjectsInGet` is
+method-level error; `client.download(blob_id, account_id=...)` returns the
+whole blob as bytes and does not retry, so it is not used for backups (see
+*Blob downloads*); `client.http` is the authenticated `httpx.AsyncClient`
+and `jmap.blobs.download_url(session, ...)` expands the session's
+`downloadUrl` template; `Email/get` with more ids than `maxObjectsInGet` is
 split automatically.
 
 ## Library choices
@@ -97,9 +99,15 @@ User config: `~/.config/jmapvault/config.toml` (XDG; platform dir on macOS).
 [profiles.personal]
 server = "https://mail.example.com"     # or omit and use discovery from `user`
 user = "alice@example.com"
-auth = "basic"                            # basic | bearer (oauth2: planned)
+auth = "basic"                            # basic | bearer | oauth2
 password_command = "op read op://Personal/jmap/app-password"
 # or: credential = "keyring"  (service "jmapvault", username = user)
+# with auth = "oauth2" (see `auth login`):
+# [profiles.personal.oauth]
+# client_id = "..."                       # optional with dynamic registration
+# issuer = "https://auth.example.com"     # optional; else discovered
+# scopes = []                             # default: server's choice
+# flow = "device"                         # device | browser
 destination = "/srv/backup/mail-alice"
 types = ["mail", "contacts", "calendars", "sieve", "settings"]
 accounts = "primary"                      # primary | all | ["accountId", ...]
@@ -125,7 +133,20 @@ exports = ["ics"]
 
 Credential resolution order: `JMAPVAULT_PASSWORD` / `JMAPVAULT_TOKEN` env var →
 `password_command` → keyring. Secrets are never written to the backup
-directory or logs. OAuth2 refresh tokens are stored in the keyring.
+directory or logs.
+
+OAuth2: `auth login` discovers the authorization server (RFC 9728 protected
+resource metadata, then RFC 8414) unless `oauth.issuer` is set, registers a
+public client dynamically (RFC 7591) unless `oauth.client_id` is set, then
+runs the device flow (default; headless friendly) or the browser PKCE flow
+with a 127.0.0.1 loopback redirect. The grant is one JSON value in the
+keyring (service `jmapvault-oauth`, username = `user`): `client_id`, `issuer`
+and the token (access, refresh, expiry, scope). `build_auth` returns jmaplib's
+`OAuth2Auth` with a refresh callable and a keyring-backed `TokenStore`, so a
+refreshed (possibly rotated) token is persisted before it is used. With no
+stored token, or when the refresh is refused (`invalid_grant`, revoked), the
+run fails fatally (exit 2) with a hint to run `jmapvault auth login`. Tokens
+are never printed or logged.
 
 The backup directory carries a small `.jmapvault/meta.toml` (server URL, user,
 account ids, format version, created-at) so a moved backup can be identified
@@ -409,6 +430,8 @@ jmapvault init [--server URL] [--user U] [--destination DIR] [--auth METHOD]
                [--password-command CMD] [--store-in-keyring]
 jmapvault auth test                    # connect and show the session
 jmapvault auth set [--stdin]           # store the secret in the keyring
+jmapvault auth login                   # oauth2: authorize, store the token
+jmapvault auth logout                  # oauth2: delete the stored token
 jmapvault discover [--json]
 jmapvault backup [--only TYPES] [--dry-run] [--concurrency N]
                  [--progress auto|rich|log|none] [--all-profiles]
@@ -461,7 +484,6 @@ jmapvault export calendars [--format ics] --output DIR [--account ID] [--force]
     `contacts.vcf`. Calendars: one `.ics` per calendar; each event is
     rendered with `jscalendar_to_ics`, parsed back with `icalendar`, and its
     VEVENTs merged into one VCALENDAR with VTIMEZONEs de-duplicated by TZID.
-- Planned, rejected by config validation for now: `auth = "oauth2"`.
 
 Exit codes: `0` success, `1` completed with item errors, `2` fatal
 (config, auth, lock held, server unreachable after retries).
@@ -476,7 +498,20 @@ Exit codes: `0` success, `1` completed with item errors, `2` fatal
   `max_attempts`.
 - Blob downloads are not retried by `jmaplib`, so `stamina` wraps them with
   the same settings (transport errors, 429, 5xx; `Retry-After` is not
-  available on that path).
+  available on that path). A retry restarts the download from scratch and
+  discards the partial temp file.
+- Blob downloads stream to disk (`retry.download_blob_to`): the response is
+  read chunk by chunk through `client.http` (same auth) from the URL built
+  with `download_url`, into a temp file named `.dl-*.tmp` next to its final
+  location (same filesystem). The sha256 of the uncompressed bytes is
+  computed incrementally and, with `compress = "zstd"`, zstd compresses on
+  the fly. The file is fsynced, then `Store.put_blob_file` renames it into
+  the content-addressed path (and fsyncs the directory) or deletes it if the
+  object already exists. Memory per download is a few chunks, whatever the
+  message size. A stream over 2 GiB is aborted as a per-item error, never
+  retried. Temp files left by a crash are reported by `verify` as stale
+  temp files. Sieve scripts use the same path and replace their file
+  atomically.
 - Exhausted retries become a per-item or per-type error, never a crash.
 - Errors are also logged at WARNING with `account`, `data_type`, `item_id`.
 - Per-item failures (bad blob, malformed object, a failed `/get` batch) are

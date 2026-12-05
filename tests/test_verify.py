@@ -9,6 +9,7 @@ from jmapvault.lock import run_lock
 from jmapvault.state import StateDB, state_db_path
 from jmapvault.store import Store, atomic_write_jsonl
 from jmapvault.verify import Problem, verify_backup
+from tests.mail_helpers import put_bytes
 
 ACCOUNT = "A1"
 
@@ -25,7 +26,7 @@ class Backup:
         target.write_bytes(data)
 
     def add_mail(self, item_id: str, data: bytes, *, compress: bool = False, **meta) -> str:
-        digest, relpath = self.store.put_blob(ACCOUNT, data, compress=compress)
+        digest, relpath = put_bytes(self.store, ACCOUNT, data, compress=compress)
         self.db.upsert_item(ACCOUNT, "Email", item_id, path=relpath, sha256=digest, meta=meta)
         return relpath
 

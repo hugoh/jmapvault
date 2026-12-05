@@ -5,6 +5,7 @@ from pathlib import Path
 
 from jmapvault.state import StateDB, state_db_path
 from jmapvault.store import Store, atomic_write_json
+from tests.mail_helpers import put_bytes
 
 ACCOUNT = "A1"
 RECEIVED = "2026-12-05T10:00:00Z"
@@ -43,7 +44,7 @@ class FakeBackup:
         account: str = ACCOUNT,
         deleted: bool = False,
     ) -> str:
-        digest, relpath = self.store.put_blob(account, raw, compress=compress)
+        digest, relpath = put_bytes(self.store, account, raw, compress=compress)
         meta = {
             "mailboxIds": {mailbox: True for mailbox in mailboxes},
             "keywords": {keyword: True for keyword in keywords},

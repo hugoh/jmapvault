@@ -77,7 +77,8 @@ compress = "zstd"
         ("concurrency = 0", "concurrency"),
         ('types = ["mail", "fax"]', "types"),
         ("surprise = 1", "surprise"),
-        ('auth = "oauth2"', "not supported yet"),
+        ('[profiles.personal.oauth]\nflow = "carrier-pigeon"', "flow"),
+        ('[profiles.personal.oauth]\nclient_id = "x"', "oauth"),
         ('[profiles.personal.mail]\nexports = ["maildir"]', "not supported yet"),
     ],
 )
@@ -174,3 +175,30 @@ def test_save_config_preserves_existing_mode(tmp_path: Path):
     save_config(load_config(path), path)
 
     assert path.stat().st_mode & 0o777 == 0o640
+
+
+def test_oauth2_profile_defaults(tmp_path):
+    text = MINIMAL + 'auth = "oauth2"\n'
+
+    profile = load_config(write(tmp_path, text)).profiles["personal"]
+
+    assert profile.auth == "oauth2"
+    assert profile.oauth.client_id is None
+    assert profile.oauth.issuer is None
+    assert profile.oauth.scopes == []
+    assert profile.oauth.flow == "device"
+
+
+def test_oauth2_profile_reads_oauth_section(tmp_path):
+    text = (
+        MINIMAL
+        + 'auth = "oauth2"\n[profiles.personal.oauth]\n'
+        + 'client_id = "cid"\nissuer = "https://auth.example.com"\n'
+        + 'scopes = ["a", "b"]\nflow = "browser"\n'
+    )
+
+    oauth = load_config(write(tmp_path, text)).profiles["personal"].oauth
+
+    assert (oauth.client_id, oauth.issuer) == ("cid", "https://auth.example.com")
+    assert oauth.scopes == ["a", "b"]
+    assert oauth.flow == "browser"

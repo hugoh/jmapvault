@@ -7,6 +7,7 @@ from jmapvault.cli import app
 from jmapvault.exit_codes import ExitCode
 from jmapvault.state import StateDB, state_db_path
 from jmapvault.store import Store, atomic_write_jsonl
+from tests.mail_helpers import put_bytes
 
 runner = CliRunner()
 
@@ -40,7 +41,7 @@ def config_path(tmp_path, destination):
 def seed(destination, *, break_file=False):
     store = Store(destination)
     with StateDB(state_db_path(destination)) as db:
-        digest, relpath = store.put_blob("A1", b"hello", compress=False)
+        digest, relpath = put_bytes(store, "A1", b"hello")
         db.upsert_item("A1", "Email", "e1", path=relpath, sha256=digest, meta={})
         atomic_write_jsonl(
             destination / store.mail_index_path("A1"),

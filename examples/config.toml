@@ -6,7 +6,7 @@
 # Omit to discover the server from the domain of `user`.
 server = "https://mail.example.com"
 user = "alice@example.com"
-auth = "basic"  # basic | bearer (oauth2 is not implemented)
+auth = "basic"  # basic | bearer | oauth2
 
 # Secret source, in order of precedence: JMAPVAULT_PASSWORD (JMAPVAULT_TOKEN
 # for bearer), then password_command, then the keyring.

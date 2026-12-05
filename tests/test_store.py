@@ -12,34 +12,84 @@ from jmapvault.store import (
     encode_component,
     validate_component,
 )
+from tests.mail_helpers import put_bytes
 
 
-def test_put_blob_content_addressed_and_idempotent(tmp_path: Path):
+def temp_file(directory: Path, data: bytes) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / ".dl-x.tmp"
+    path.write_bytes(data)
+    return path
+
+
+def test_put_blob_file_moves_into_content_addressed_location(tmp_path: Path):
     vault = Store(tmp_path)
     data = b"Subject: hi\r\n\r\nbody"
-    digest, relpath = vault.put_blob("a1", data, compress=False)
-    assert digest == hashlib.sha256(data).hexdigest()
+    digest = hashlib.sha256(data).hexdigest()
+    temp = temp_file(vault.temp_dir("a1", "mail"), data)
+
+    relpath = vault.put_blob_file("a1", temp, digest, compressed=False)
+
     assert relpath == f"a1/mail/objects/{digest[:2]}/{digest[2:4]}/{digest}.eml"
     assert (tmp_path / relpath).read_bytes() == data
-    mtime = (tmp_path / relpath).stat().st_mtime_ns
-    assert vault.put_blob("a1", data, compress=False) == (digest, relpath)
-    assert (tmp_path / relpath).stat().st_mtime_ns == mtime
+    assert not temp.exists()
 
 
-def test_put_blob_zstd_roundtrip(tmp_path: Path):
-    zstandard = pytest.importorskip("zstandard")
+def test_put_blob_file_is_idempotent_and_discards_the_temp_file(tmp_path: Path):
     vault = Store(tmp_path)
-    digest, relpath = vault.put_blob("a1", b"x" * 1000, compress=True)
+    data = b"same"
+    digest = hashlib.sha256(data).hexdigest()
+    first = vault.put_blob_file(
+        "a1", temp_file(vault.temp_dir("a1", "mail"), data), digest, compressed=False
+    )
+    mtime = (tmp_path / first).stat().st_mtime_ns
+    temp = temp_file(vault.temp_dir("a1", "mail"), data)
+
+    second = vault.put_blob_file("a1", temp, digest, compressed=False)
+
+    assert second == first
+    assert not temp.exists()
+    assert (tmp_path / first).stat().st_mtime_ns == mtime
+
+
+def test_put_blob_file_reuses_the_other_compression_variant(tmp_path: Path):
+    vault = Store(tmp_path)
+    digest = hashlib.sha256(b"x").hexdigest()
+    plain = vault.put_blob_file(
+        "a1", temp_file(vault.temp_dir("a1", "mail"), b"x"), digest, compressed=False
+    )
+    temp = temp_file(vault.temp_dir("a1", "mail"), b"zst-bytes")
+
+    assert vault.put_blob_file("a1", temp, digest, compressed=True) == plain
+    assert not temp.exists()
+
+
+def test_put_blob_file_compressed_name(tmp_path: Path):
+    vault = Store(tmp_path)
+    digest = hashlib.sha256(b"x").hexdigest()
+    temp = temp_file(vault.temp_dir("a1", "mail"), b"zst-bytes")
+
+    relpath = vault.put_blob_file("a1", temp, digest, compressed=True)
+
     assert relpath.endswith(f"{digest}.eml.zst")
-    raw = (tmp_path / relpath).read_bytes()
-    assert zstandard.ZstdDecompressor().decompress(raw) == b"x" * 1000
-    assert vault.put_blob("a1", b"x" * 1000, compress=False) == (digest, relpath)
 
 
-def test_put_blob_zstd_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_replace_file_overwrites_atomically(tmp_path: Path):
+    vault = Store(tmp_path)
+    target = tmp_path / "a1/sieve/s.sieve"
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b"old")
+
+    vault.replace_file(temp_file(vault.temp_dir("a1", "sieve"), b"new"), "a1/sieve/s.sieve")
+
+    assert target.read_bytes() == b"new"
+    assert [p.name for p in target.parent.iterdir()] == ["s.sieve"]
+
+
+def test_require_zstandard_missing(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(store, "_zstandard", lambda: None)
     with pytest.raises(store.CompressionUnavailableError, match="zstd"):
-        Store(tmp_path).put_blob("a1", b"x", compress=True)
+        store.require_zstandard()
 
 
 def test_atomic_write_leaves_no_partial_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
@@ -119,7 +169,7 @@ def test_move_to_trash_rejects_escape(tmp_path: Path):
 
 def test_delete_file_removes_and_tolerates_missing(tmp_path: Path):
     vault = Store(tmp_path)
-    _, relpath = vault.put_blob("a1", b"x", compress=False)
+    _, relpath = put_bytes(vault, "a1", b"x")
     vault.delete_file(relpath)
     vault.delete_file(relpath)
     assert not (tmp_path / relpath).exists()

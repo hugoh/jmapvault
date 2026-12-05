@@ -291,3 +291,16 @@ async def test_reporter_sees_progress(server, destination):
     advanced = [event for event in reporter.events if event[0] == "advance"]
     assert sum(event[2] for event in advanced) == 2
     assert sum(event[3] for event in advanced) == len(RAW_1) + len(RAW_2)
+
+
+async def test_failed_download_leaves_no_temp_files_and_zstd_streams(server, destination):
+    bad = server.add_email("A1", RAW_1)
+    server.add_email("A1", RAW_2)
+    server.failing_blobs = {bad.blob_id}
+
+    report = await backup(make_profile(destination, mail={"compress": "zstd"}))
+
+    assert report.exit_code == 1
+    assert not list(destination.rglob(".*.tmp"))
+    assert len(object_files(destination)) == 1
+    assert object_files(destination)[0].name.endswith(".eml.zst")

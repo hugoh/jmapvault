@@ -26,7 +26,7 @@ from jmapvault.config import (
     save_config,
     select_profile,
 )
-from jmapvault.credentials import build_auth, store_secret
+from jmapvault.credentials import KeyringTokenStore, build_auth, store_secret
 from jmapvault.discovery import discover_session
 from jmapvault.discovery_view import render_report
 from jmapvault.engine import run_backup
@@ -42,6 +42,7 @@ from jmapvault.export import (
 from jmapvault.export.view import render_export_result
 from jmapvault.logging_setup import LogFormat, configure_logging
 from jmapvault.meta import ensure_meta
+from jmapvault.oauth import login_oauth
 from jmapvault.progress import ProgressMode, choose_reporter
 from jmapvault.runreport import RunReport, run_report_path
 from jmapvault.runreport_view import render_run_report
@@ -415,6 +416,10 @@ def auth_set(
     try:
         config = load_config(options.config_path)
         name, profile = select_profile(config, options.profile_name)
+        if profile.auth == "oauth2":
+            raise CredentialError(
+                f"profile {name!r} uses OAuth2; run `jmapvault auth login` instead of `auth set`"
+            )
         secret = _read_secret_from_stdin() if from_stdin else _prompt_secret()
         store_secret(profile, secret)
         config.profiles[name] = _merged_profile(
@@ -435,6 +440,39 @@ def _read_secret_from_stdin() -> str:
     if not secret:
         raise CredentialError("no secret received on stdin")
     return secret
+
+
+@auth_app.command("login")
+def auth_login(ctx: typer.Context) -> None:
+    """Authorize with OAuth2 and store the token in the system keyring."""
+    options = _options(ctx)
+    try:
+        name, profile = select_profile(load_config(options.config_path), options.profile_name)
+        _require_oauth2(name, profile)
+        login_oauth(profile, typer.echo)
+    except JmapvaultError as error:
+        raise _fail(str(error)) from error
+    typer.echo(f"Logged in; token for profile {name!r} stored in the keyring")
+
+
+@auth_app.command("logout")
+def auth_logout(ctx: typer.Context) -> None:
+    """Delete the stored OAuth2 token."""
+    options = _options(ctx)
+    try:
+        name, profile = select_profile(load_config(options.config_path), options.profile_name)
+        _require_oauth2(name, profile)
+        removed = KeyringTokenStore(profile.user).delete()
+    except JmapvaultError as error:
+        raise _fail(str(error)) from error
+    typer.echo(
+        f"Token for profile {name!r} deleted" if removed else f"No stored token for {name!r}"
+    )
+
+
+def _require_oauth2(name: str, profile: ProfileConfig) -> None:
+    if profile.auth != "oauth2":
+        raise CredentialError(f'profile {name!r} does not use auth = "oauth2"')
 
 
 @auth_app.command("test")

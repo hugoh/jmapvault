@@ -6,7 +6,14 @@ from typing import Annotated, Literal
 
 import platformdirs
 import tomli_w
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from jmapvault.errors import ConfigError
 from jmapvault.store import atomic_write_bytes
@@ -49,6 +56,13 @@ class RetriesConfig(_Strict):
     max_wait_seconds: Annotated[float, Field(gt=0)] = 60.0
 
 
+class OAuthConfig(_Strict):
+    client_id: str | None = None
+    issuer: str | None = None
+    scopes: list[str] = []
+    flow: Literal["device", "browser"] = "device"
+
+
 class ProfileConfig(_Strict):
     server: str | None = None
     user: str
@@ -65,13 +79,13 @@ class ProfileConfig(_Strict):
     mail: MailConfig = MailConfig()
     contacts: ContactsConfig = ContactsConfig()
     calendars: CalendarsConfig = CalendarsConfig()
+    oauth: OAuthConfig = OAuthConfig()
 
-    @field_validator("auth")
-    @classmethod
-    def _reject_unimplemented_auth(cls, auth: AuthMethod) -> AuthMethod:
-        if auth == "oauth2":
-            raise ValueError("auth = oauth2 is not supported yet; use basic or bearer")
-        return auth
+    @model_validator(mode="after")
+    def _oauth_settings_need_oauth2(self) -> "ProfileConfig":
+        if "oauth" in self.model_fields_set and self.auth != "oauth2":
+            raise ValueError('oauth settings require auth = "oauth2"')
+        return self
 
 
 class Config(_Strict):

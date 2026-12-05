@@ -1,12 +1,12 @@
 from dataclasses import dataclass, field
-from hashlib import sha256
 from typing import Any
 
 from jmap.core.errors import JMAPError
 from jmap.models.sieve import SieveScript
 
 from jmapvault.engine import Plan, SyncContext, describe_error
-from jmapvault.retry import download_blob
+from jmapvault.errors import JmapvaultError
+from jmapvault.retry import download_blob_to
 from jmapvault.store import json_bytes, write_bytes_if_changed
 from jmapvault.syncers.retire import live_items_among, purge_expired, trash_files
 
@@ -87,17 +87,18 @@ class SieveSyncer:
             if script.blob_id is None:
                 raise ValueError("script has no blobId")
             async with ctx.limiter:
-                data = await download_blob(
+                blob = await download_blob_to(
                     ctx.client,
                     ctx.profile.retries,
                     script.blob_id,
                     name=f"{script.id}.sieve",
                     content_type="application/sieve",
                     account_id=ctx.account_id,
+                    directory=ctx.store.temp_dir(ctx.account_id, "sieve"),
                 )
             path = ctx.store.sieve_path(ctx.account_id, script.id)
-            write_bytes_if_changed(ctx.store.absolute(path), data)
-        except (JMAPError, ValueError, OSError) as error:
+            ctx.store.replace_file(blob.path, path)
+        except (JMAPError, JmapvaultError, ValueError, OSError) as error:
             ctx.record_error(describe_error(error), item_id=script.id)
             return
         existing = ctx.state.get_item(ctx.account_id, SCRIPT_STATE, script.id)
@@ -105,14 +106,14 @@ class SieveSyncer:
             ctx.stats.new += 1
         else:
             ctx.stats.updated += 1
-        ctx.stats.bytes += len(data)
+        ctx.stats.bytes += blob.size
         with ctx.state.transaction():
             ctx.state.upsert_item(
                 ctx.account_id,
                 SCRIPT_STATE,
                 script.id,
                 path=path,
-                sha256=sha256(data).hexdigest(),
+                sha256=blob.sha256,
                 meta=_meta(script),
             )
 

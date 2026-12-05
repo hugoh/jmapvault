@@ -120,6 +120,7 @@ async def test_failed_download_is_an_error_and_other_scripts_continue(pim, desti
     assert report.stats["A1/sieve"].errors == 1
     assert not (destination / "^a1/sieve/s1.sieve").exists()
     assert (destination / "^a1/sieve/s2.sieve").exists()
+    assert not list((destination / "^a1/sieve").glob(".*.tmp"))
 
 
 async def test_dry_run_writes_nothing(pim, destination):

@@ -9,7 +9,7 @@ from jmap.models.mail.objects import Email
 
 from jmapvault.changes import ChangeSet, ResyncRequired, collect_changes
 from jmapvault.engine import Plan, SyncContext, describe_error
-from jmapvault.retry import download_blob
+from jmapvault.retry import download_blob_to
 from jmapvault.state import Item
 from jmapvault.store import atomic_write_json, atomic_write_jsonl
 from jmapvault.syncers.consistency import ItemOutcome, list_everything, settle_pending
@@ -304,24 +304,32 @@ class MailSyncer:
             async with ctx.limiter:
                 if email.blob_id is None:
                     raise ValueError("email has no blobId")
-                data = await download_blob(
+                compress = ctx.profile.mail.compress == "zstd"
+                blob = await download_blob_to(
                     ctx.client,
                     ctx.profile.retries,
                     email.blob_id,
                     name=f"{email.id}.eml",
                     content_type="message/rfc822",
                     account_id=ctx.account_id,
+                    directory=ctx.store.temp_dir(ctx.account_id, "mail"),
+                    compress=compress,
                 )
-                size = len(data)
-                compress = ctx.profile.mail.compress == "zstd"
-                sha256, path = await to_thread.run_sync(
-                    partial(ctx.store.put_blob, ctx.account_id, data, compress=compress)
+                size = blob.size
+                path = await to_thread.run_sync(
+                    partial(
+                        ctx.store.put_blob_file,
+                        ctx.account_id,
+                        blob.path,
+                        blob.sha256,
+                        compressed=blob.compressed,
+                    )
                 )
         except Exception as error:
             outcome.fail_item(ctx, email.id, describe_error(error))
             ctx.reporter.advance(self.data_type)
             return
-        sink.append(_Downloaded(email, sha256, path, size))
+        sink.append(_Downloaded(email, blob.sha256, path, size))
         ctx.stats.bytes += size
         ctx.reporter.advance(self.data_type, bytes=size)
 

@@ -99,7 +99,30 @@ re-hashes stored content; `verify --json` prints the report as JSON.
 Credentials are resolved in this order: the `JMAPVAULT_PASSWORD` environment
 variable (`JMAPVAULT_TOKEN` when `auth = "bearer"`), then `password_command`,
 then the keyring. Secrets are never written to the backup directory.
-`auth = "oauth2"` is planned; the config rejects it for now.
+
+### OAuth2
+
+With `auth = "oauth2"` there is no password. Authorize once, then scheduled
+runs use the stored token and refresh it on their own:
+
+```sh
+jmapvault --profile personal auth login    # prints a URL and a user code
+jmapvault --profile personal auth logout   # deletes the stored token
+```
+
+`auth login` runs the device flow by default (open the URL on any device and
+enter the code; nothing needs to run a browser on the backup host). With
+`flow = "browser"` it opens a browser and listens for the redirect on
+127.0.0.1 (PKCE). The access token, refresh token and expiry are stored as
+JSON in the keyring (service `jmapvault-oauth`, username = `user`), and a
+refreshed token is written back automatically. Tokens are never printed or
+written to the backup directory. `auth set` does not apply to OAuth2
+profiles. If the refresh token is revoked or expires, the run exits 2 and
+asks you to run `jmapvault auth login` again.
+
+The authorization server is discovered from the JMAP server (RFC 9728 then
+RFC 8414) unless `issuer` is set. Without `client_id` the client registers
+itself dynamically (RFC 7591), which the server must support.
 
 ## What is backed up
 
@@ -270,7 +293,7 @@ Each profile is a table `[profiles.<name>]`.
 |---|---|---|---|
 | `server` | string | none | JMAP server URL; discovered from `user` if unset |
 | `user` | string | required | Login, usually an email address |
-| `auth` | `basic`, `bearer` (`oauth2` planned) | `basic` | `oauth2` is planned and rejected for now |
+| `auth` | `basic`, `bearer`, `oauth2` | `basic` | `oauth2` needs `auth login`; see OAuth2 |
 | `password_command` | string | none | Command whose stdout is the secret |
 | `credential` | `keyring` | none | Set by `init --store-in-keyring` and `auth set` |
 | `destination` | path | required | Backup directory |
@@ -279,6 +302,15 @@ Each profile is a table `[profiles.<name>]`.
 | `allow_delete` | bool | `false` | Purge deleted items after the grace period |
 | `delete_grace_days` | int >= 0 | `30` | Days before a deleted item is purged |
 | `concurrency` | int >= 1 | `8` | Parallel downloads |
+
+`[profiles.<name>.oauth]` (only with `auth = "oauth2"`):
+
+| Key | Type | Default | Description |
+|---|---|---|---|
+| `client_id` | string | none | Registered client id; if unset, registered dynamically |
+| `issuer` | URL | none | Authorization server; if unset, discovered from the JMAP server |
+| `scopes` | list of strings | `[]` | Scopes to request; empty leaves it to the server |
+| `flow` | `device`, `browser` | `device` | `auth login` flow |
 
 `[profiles.<name>.retries]`:
 

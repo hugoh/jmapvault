@@ -1,4 +1,3 @@
-import hashlib
 import json
 import os
 import re
@@ -57,6 +56,16 @@ def _zstandard() -> Any:
         import zstandard
     except ImportError:
         return None
+    return zstandard
+
+
+def require_zstandard() -> Any:
+    zstandard = _zstandard()
+    if zstandard is None:
+        raise CompressionUnavailableError(
+            "zstd compression requested but the 'zstandard' package is missing; "
+            "install jmapvault[zstd]"
+        )
     return zstandard
 
 
@@ -154,24 +163,41 @@ class Store:
             f"{encode_component(object_id)}{_validate_name(suffix)}"
         )
 
-    def put_blob(self, account_id: str, data: bytes, *, compress: bool) -> tuple[str, str]:
-        digest = hashlib.sha256(data).hexdigest()
-        for compressed in (False, True):
-            existing = self.mail_object_path(account_id, digest, compressed=compressed)
+    def temp_dir(self, account_id: str, area: str) -> Path:
+        """Directory for in-flight downloads, on the same filesystem as the final files."""
+        directory = self.absolute(f"{encode_component(account_id)}/{_validate_name(area)}")
+        directory.mkdir(parents=True, exist_ok=True)
+        return directory
+
+    def put_blob_file(
+        self, account_id: str, temp_path: Path, sha256: str, *, compressed: bool
+    ) -> str:
+        """Move a fully written, fsynced temp file to its content-addressed name.
+
+        When the object already exists (compressed or not) the temp file is discarded.
+        """
+        for variant in (False, True):
+            existing = self.mail_object_path(account_id, sha256, compressed=variant)
             if self.absolute(existing).exists():
-                return digest, existing
-        relpath = self.mail_object_path(account_id, digest, compressed=compress)
-        payload = data
-        if compress:
-            zstandard = _zstandard()
-            if zstandard is None:
-                raise CompressionUnavailableError(
-                    "zstd compression requested but the 'zstandard' package is missing; "
-                    "install jmapvault[zstd]"
-                )
-            payload = zstandard.ZstdCompressor().compress(data)
-        atomic_write_bytes(self.absolute(relpath), payload)
-        return digest, relpath
+                temp_path.unlink(missing_ok=True)
+                return existing
+        relpath = self.mail_object_path(account_id, sha256, compressed=compressed)
+        self._install(temp_path, self.absolute(relpath))
+        return relpath
+
+    def replace_file(self, temp_path: Path, relpath: str) -> None:
+        self._checked_parts(relpath)
+        self._install(temp_path, self.absolute(relpath))
+
+    @staticmethod
+    def _install(temp_path: Path, target: Path) -> None:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            os.replace(temp_path, target)
+        except BaseException:
+            temp_path.unlink(missing_ok=True)
+            raise
+        _fsync_directory(target.parent)
 
     @staticmethod
     def _checked_parts(relpath: str) -> tuple[str, ...]:
