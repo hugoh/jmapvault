@@ -15,4 +15,4 @@ ty = "0.0.112"
 
 [tasks.test]
 description = "Run the test suite"
-run = "python3 -m unittest discover -p 'test_*.py'"
+run = "uv run pytest"

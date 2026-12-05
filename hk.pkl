@@ -8,7 +8,7 @@ local linters = new Mapping<String, Step> {
     ...Base.base
     ...Base.python
     ["tests"] {
-        check = "python3 -m unittest discover -p 'test_*.py'"
+        check = "uv run pytest"
         profiles = List("ci")
     }
 }
