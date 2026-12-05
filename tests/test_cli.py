@@ -1,3 +1,4 @@
+import json
 import tomllib
 
 import httpx
@@ -245,7 +246,81 @@ def test_auth_test_with_ambiguous_profiles_exits_2(config_path, tmp_path, destin
     assert "--profile" in result.output
 
 
-@pytest.mark.parametrize("command", ["discover", "backup", "status", "verify"])
+def configure(config_path, destination, monkeypatch):
+    invoke(config_path, "--profile", "p", *init_args(destination))
+    monkeypatch.setenv("JMAPVAULT_PASSWORD", "pw")
+
+
+@respx.mock
+def test_discover_prints_capabilities_accounts_and_limits(config_path, destination, monkeypatch):
+    configure(config_path, destination, monkeypatch)
+    respx.get("https://mail.example.com/.well-known/jmap").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                **SESSION,
+                "capabilities": {
+                    "urn:ietf:params:jmap:core": {},
+                    "urn:ietf:params:jmap:mail": {},
+                    "urn:ietf:params:jmap:calendars": {},
+                    "urn:example:mystery": {},
+                },
+            },
+        )
+    )
+
+    result = invoke(config_path, "discover")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert "urn:ietf:params:jmap:mail" in result.output
+    assert "supported-beta" in result.output
+    assert "urn:example:mystery" in result.output
+    assert "not-supported" in result.output
+    assert "shared@example.com" in result.output
+    assert "maxObjectsInGet" in result.output
+
+
+@respx.mock
+def test_discover_json(config_path, destination, monkeypatch):
+    configure(config_path, destination, monkeypatch)
+    respx.get("https://mail.example.com/.well-known/jmap").mock(
+        return_value=httpx.Response(200, json=SESSION)
+    )
+
+    result = invoke(config_path, "discover", "--json")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    report = json.loads(result.stdout)
+    assert {c["urn"] for c in report["capabilities"]} >= {"urn:ietf:params:jmap:mail"}
+    assert [a["id"] for a in report["accounts"]] == ["A1", "A2"]
+    assert report["limits"]["max_objects_in_get"] == 500
+
+
+@respx.mock
+def test_discover_with_bad_credentials_exits_2(config_path, destination, monkeypatch):
+    configure(config_path, destination, monkeypatch)
+    respx.get("https://mail.example.com/.well-known/jmap").mock(
+        return_value=httpx.Response(401, headers={"WWW-Authenticate": 'Basic realm="x"'})
+    )
+
+    result = invoke(config_path, "discover")
+
+    assert result.exit_code == ExitCode.FATAL
+
+
+@respx.mock
+def test_discover_connection_failure_exits_2(config_path, destination, monkeypatch):
+    configure(config_path, destination, monkeypatch)
+    respx.get("https://mail.example.com/.well-known/jmap").mock(
+        side_effect=httpx.ConnectError("boom")
+    )
+
+    result = invoke(config_path, "discover", "--json")
+
+    assert result.exit_code == ExitCode.FATAL
+
+
+@pytest.mark.parametrize("command", ["backup", "status", "verify"])
 def test_unimplemented_commands_exit_2(config_path, command):
     result = invoke(config_path, command)
 

@@ -1,12 +1,15 @@
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated
 
 import anyio
+import httpx
 import typer
 from jmap import JMAPError
+from jmap.core.session import Session
+from rich.console import Console
 from rich.logging import RichHandler
 
 from jmapvault.config import (
@@ -20,6 +23,8 @@ from jmapvault.config import (
     select_profile,
 )
 from jmapvault.credentials import build_auth, store_secret
+from jmapvault.discovery import discover_session
+from jmapvault.discovery_view import render_report
 from jmapvault.errors import JmapvaultError
 from jmapvault.exit_codes import ExitCode
 from jmapvault.meta import ensure_meta
@@ -70,9 +75,16 @@ def _stub(name: str) -> None:
 
 
 @app.command()
-def discover() -> None:
+def discover(
+    ctx: typer.Context,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the report as JSON.")] = False,
+) -> None:
     """Report server capabilities and what can be backed up."""
-    _stub("discover")
+    report = _with_session(_options(ctx), discover_session)
+    if as_json:
+        typer.echo(report.model_dump_json(indent=2))
+    else:
+        render_report(report, Console())
 
 
 @app.command()
@@ -153,24 +165,32 @@ def _merged_profile(
 @auth_app.command("test")
 def auth_test(ctx: typer.Context) -> None:
     """Connect to the server and show the session."""
-    options = _options(ctx)
+    _with_session(_options(ctx), _print_session)
+
+
+def _with_session[T](options: Options, use: Callable[[Session], T]) -> T:
     try:
         config = load_config(options.config_path)
         _, profile = select_profile(config, options.profile_name)
         auth = build_auth(profile)
-        anyio.run(_print_session, profile, auth)
+        return anyio.run(_fetch_session, profile, auth, use)
     except JmapvaultError as error:
         raise _fail(str(error)) from error
     except (JMAPError, ValueError) as error:
         raise _fail(f"connection failed: {error}") from error
 
 
-async def _print_session(profile: ProfileConfig, auth) -> None:
+async def _fetch_session[T](
+    profile: ProfileConfig, auth: httpx.Auth, use: Callable[[Session], T]
+) -> T:
     client = await connect(profile, auth)
     async with client:
-        session = client.session
-        typer.echo(f"Authenticated as {session.username}")
-        for account in session.accounts.values():
-            kind = "personal" if account.is_personal else "shared"
-            access = "read-only" if account.is_read_only else "read-write"
-            typer.echo(f"  {account.id}  {account.name}  ({kind}, {access})")
+        return use(client.session)
+
+
+def _print_session(session: Session) -> None:
+    typer.echo(f"Authenticated as {session.username}")
+    for account in session.accounts.values():
+        kind = "personal" if account.is_personal else "shared"
+        access = "read-only" if account.is_read_only else "read-write"
+        typer.echo(f"  {account.id}  {account.name}  ({kind}, {access})")
