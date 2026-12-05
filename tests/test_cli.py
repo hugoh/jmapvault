@@ -323,13 +323,6 @@ def test_discover_connection_failure_exits_2(config_path, destination, monkeypat
     assert result.exit_code == ExitCode.FATAL
 
 
-def test_unimplemented_commands_exit_2(config_path):
-    result = invoke(config_path, "verify")
-
-    assert result.exit_code == ExitCode.FATAL
-    assert "not implemented yet" in result.output
-
-
 def test_status_without_backup_reports_no_runs(config_path, destination):
     invoke(config_path, *init_args(destination))
 

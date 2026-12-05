@@ -36,6 +36,8 @@ from jmapvault.runreport_view import render_run_report
 from jmapvault.session import connect
 from jmapvault.state import StateDB, state_db_path
 from jmapvault.status_view import render_status
+from jmapvault.verify import verify_backup
+from jmapvault.verify_view import render_verify_report
 
 DEFAULT_PROFILE_NAME = "default"
 
@@ -77,10 +79,6 @@ def main(
 def _fail(message: str) -> typer.Exit:
     typer.echo(f"error: {message}", err=True)
     return typer.Exit(ExitCode.FATAL)
-
-
-def _stub(name: str) -> None:
-    raise _fail(f"{name} is not implemented yet")
 
 
 @app.command()
@@ -166,9 +164,22 @@ def status(ctx: typer.Context) -> None:
 
 
 @app.command()
-def verify() -> None:
-    """Check the backup against its state."""
-    _stub("verify")
+def verify(
+    ctx: typer.Context,
+    deep: Annotated[bool, typer.Option("--deep", help="Re-hash stored content.")] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the report as JSON.")] = False,
+) -> None:
+    """Check the backup files against the state database (offline)."""
+    profile = _load_profile(_options(ctx))
+    try:
+        report = verify_backup(profile.destination, deep=deep)
+    except JmapvaultError as error:
+        raise _fail(str(error)) from error
+    if as_json:
+        typer.echo(report.model_dump_json(indent=2))
+    else:
+        render_verify_report(report, Console())
+    raise typer.Exit(report.exit_code)
 
 
 @app.command()

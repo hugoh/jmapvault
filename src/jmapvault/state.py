@@ -307,6 +307,20 @@ class StateDB:
             (account_id, data_type, item_id),
         )
 
+    def all_items(self) -> list[Item]:
+        rows = self._connection.execute(
+            "SELECT * FROM items ORDER BY account_id, data_type, item_id"
+        ).fetchall()
+        return [_item_from_row(row) for row in rows]
+
+    def integrity_check(self) -> list[str]:
+        try:
+            rows = self._connection.execute("PRAGMA integrity_check").fetchall()
+        except sqlite3.DatabaseError as error:
+            return [str(error)]
+        messages = [row[0] for row in rows]
+        return [] if messages == ["ok"] else messages
+
     def live_counts(self) -> dict[tuple[str, str], int]:
         return self._counts("deleted_at IS NULL")
 
