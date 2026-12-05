@@ -132,10 +132,13 @@ class StateDB:
     def __init__(self, path: Path, *, clock: Clock = utc_now, read_only: bool = False) -> None:
         self._clock = clock
         if read_only:
-            # immutable=1 skips locking and WAL/SHM files so a dry run leaves the
-            # destination byte-for-byte unchanged; it assumes no run is writing.
+            # immutable=1 leaves the destination byte-for-byte unchanged, but it
+            # ignores the WAL, so it is only safe once the WAL has been checkpointed.
+            wal = path.with_name(f"{path.name}-wal")
+            has_pending_wal = wal.exists() and wal.stat().st_size > 0
+            options = "mode=ro" if has_pending_wal else "mode=ro&immutable=1"
             self._connection = sqlite3.connect(
-                f"{path.resolve().as_uri()}?mode=ro&immutable=1", uri=True, isolation_level=None
+                f"{path.resolve().as_uri()}?{options}", uri=True, isolation_level=None
             )
             self._connection.row_factory = sqlite3.Row
             return

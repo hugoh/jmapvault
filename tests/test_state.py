@@ -182,3 +182,13 @@ def test_has_live_item_with_path_ignores_tombstones(tmp_path: Path):
         assert db.has_live_item_with_path("a1/mail/x.eml")
         db.tombstone_items("a1", "Email", ["e2"])
         assert not db.has_live_item_with_path("a1/mail/x.eml")
+
+
+def test_read_only_sees_committed_data_still_in_the_wal(tmp_path):
+    path = tmp_path / "state.db"
+    writer = StateDB(path)
+    writer.set_sync_state("A1", "Email", "s42")
+
+    with StateDB(path, read_only=True) as reader:
+        assert reader.get_sync_state("A1", "Email") == "s42"
+    writer.close()
