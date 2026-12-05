@@ -21,6 +21,8 @@ jobs:
       contents: read
       packages: read
       statuses: write
+    with:
+      pre-hk: uv sync --locked
 
   # The single required status check, and the only thing `release` waits for.
   # Every job that must pass before merging or releasing goes in `needs`;

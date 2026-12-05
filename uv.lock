@@ -436,6 +436,7 @@ dev = [
     { name = "respx" },
     { name = "ruff" },
     { name = "ty" },
+    { name = "zstandard" },
 ]
 
 [package.metadata]
@@ -463,6 +464,7 @@ dev = [
     { name = "respx" },
     { name = "ruff" },
     { name = "ty" },
+    { name = "zstandard", specifier = ">=0.26.0" },
 ]
 
 [[package]]

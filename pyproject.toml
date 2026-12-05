@@ -31,7 +31,14 @@ zstd = [
 ]
 
 [dependency-groups]
-dev = ["pytest", "pytest-cov", "respx", "ruff", "ty"]
+dev = [
+  "pytest",
+  "pytest-cov",
+  "respx",
+  "ruff",
+  "ty",
+  "zstandard>=0.26.0",
+]
 
 [build-system]
 requires = ["hatchling"]
