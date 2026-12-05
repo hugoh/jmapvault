@@ -258,6 +258,12 @@ class StateDB:
         ).fetchone()
         return _item_from_row(row) if row else None
 
+    def has_live_item_with_path(self, path: str) -> bool:
+        row = self._connection.execute(
+            "SELECT 1 FROM items WHERE path = ? AND deleted_at IS NULL LIMIT 1", (path,)
+        ).fetchone()
+        return row is not None
+
     def live_item_ids(self, account_id: str, data_type: str) -> set[str]:
         rows = self._connection.execute(
             "SELECT item_id FROM items "

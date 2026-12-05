@@ -19,6 +19,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
+from functools import partial
 from typing import Any
 
 import httpx
@@ -70,8 +71,21 @@ class FakeAccount:
     is_read_only: bool = False
     mailboxes: list[dict[str, Any]] = field(default_factory=list)
     emails: list[FakeEmail] = field(default_factory=list)
-    email_state: str = "es1"
-    mailbox_state: str = "ms1"
+    version: int = 1
+    change_log: list[tuple[int, str, str, str]] = field(default_factory=list)
+    expired_before: int = 0
+
+    @property
+    def email_state(self) -> str:
+        return f"es{self.version}"
+
+    @property
+    def mailbox_state(self) -> str:
+        return f"ms{self.version}"
+
+    def record(self, data_type: str, kind: str, object_id: str) -> None:
+        self.version += 1
+        self.change_log.append((self.version, data_type, kind, object_id))
 
 
 class FakeJMAPServer:
@@ -135,8 +149,35 @@ class FakeJMAPServer:
         )
         account = self.accounts[account_id]
         account.emails.append(email)
-        account.email_state = f"es{len(account.emails) + 1}"
+        account.record("Email", "created", email.id)
         return email
+
+    def email(self, account_id: str, email_id: str) -> FakeEmail:
+        return next(e for e in self.accounts[account_id].emails if e.id == email_id)
+
+    def set_keywords(self, account_id: str, email_id: str, keywords: list[str]) -> None:
+        self.email(account_id, email_id).keywords = dict.fromkeys(keywords, True)
+        self.accounts[account_id].record("Email", "updated", email_id)
+
+    def move_email(self, account_id: str, email_id: str, mailboxes: list[str]) -> None:
+        self.email(account_id, email_id).mailbox_ids = dict.fromkeys(mailboxes, True)
+        self.accounts[account_id].record("Email", "updated", email_id)
+
+    def destroy_email(self, account_id: str, email_id: str) -> None:
+        account = self.accounts[account_id]
+        account.emails.remove(self.email(account_id, email_id))
+        account.record("Email", "destroyed", email_id)
+
+    def add_mailbox(self, account_id: str, mailbox_id: str, name: str) -> None:
+        account = self.accounts[account_id]
+        account.mailboxes.append(
+            {"id": mailbox_id, "name": name, "parentId": None, "role": None, "sortOrder": 5}
+        )
+        account.record("Mailbox", "created", mailbox_id)
+
+    def expire_changes_before(self, account_id: str, state: str) -> None:
+        """Make ``*/changes`` fail with ``cannotCalculateChanges`` for older states."""
+        self.accounts[account_id].expired_before = int(state[2:])
 
     @staticmethod
     def sha256_of(raw: bytes) -> str:
@@ -207,11 +248,38 @@ class FakeJMAPServer:
             "Mailbox/get": self._mailbox_get,
             "Email/get": self._email_get,
             "Email/query": self._email_query,
+            "Email/changes": partial(self._changes, "Email"),
+            "Mailbox/changes": partial(self._changes, "Mailbox"),
         }.get(name)
         account = self.accounts.get(arguments.get("accountId"))
         if handler is None or account is None:
             return ["error", {"type": "unknownMethod"}, call_id]
+        if name.endswith("/changes") and int(arguments["sinceState"][2:]) < account.expired_before:
+            return ["error", {"type": "cannotCalculateChanges"}, call_id]
         return [name, {"accountId": account.id, **handler(account, arguments)}, call_id]
+
+    def _changes(
+        self, data_type: str, account: FakeAccount, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        since = int(arguments["sinceState"][2:])
+        limit = arguments.get("maxChanges") or 10**9
+        pending = [
+            entry for entry in account.change_log if entry[0] > since and entry[1] == data_type
+        ]
+        page, rest = pending[:limit], pending[limit:]
+        prefix = "es" if data_type == "Email" else "ms"
+        new_version = page[-1][0] if rest else account.version
+        result: dict[str, Any] = {
+            "oldState": arguments["sinceState"],
+            "newState": f"{prefix}{new_version}",
+            "hasMoreChanges": bool(rest),
+            "created": [],
+            "updated": [],
+            "destroyed": [],
+        }
+        for _, _, kind, object_id in page:
+            result[kind].append(object_id)
+        return result
 
     def _mailbox_get(self, account: FakeAccount, arguments: dict[str, Any]) -> dict[str, Any]:
         return {"state": account.mailbox_state, "list": account.mailboxes, "notFound": []}

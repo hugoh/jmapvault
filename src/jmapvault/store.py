@@ -137,10 +137,22 @@ class Store:
         atomic_write_bytes(self.absolute(relpath), payload)
         return digest, relpath
 
-    def move_to_trash(self, relpath: str) -> str | None:
+    @staticmethod
+    def _checked_parts(relpath: str) -> tuple[str, ...]:
         parts = Path(relpath).parts
         if Path(relpath).is_absolute() or ".." in parts or len(parts) < 2:
             raise ValueError(f"unsafe relative path {relpath!r}")
+        return parts
+
+    def delete_file(self, relpath: str) -> None:
+        self._checked_parts(relpath)
+        target = self.absolute(relpath)
+        target.unlink(missing_ok=True)
+        if target.parent.exists():
+            _fsync_directory(target.parent)
+
+    def move_to_trash(self, relpath: str) -> str | None:
+        parts = self._checked_parts(relpath)
         source = self.absolute(relpath)
         if not source.exists():
             return None

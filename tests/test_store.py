@@ -109,3 +109,16 @@ def test_move_to_trash_missing_is_noop(tmp_path: Path):
 def test_move_to_trash_rejects_escape(tmp_path: Path):
     with pytest.raises(ValueError):
         Store(tmp_path).move_to_trash("../outside")
+
+
+def test_delete_file_removes_and_tolerates_missing(tmp_path: Path):
+    vault = Store(tmp_path)
+    _, relpath = vault.put_blob("a1", b"x", compress=False)
+    vault.delete_file(relpath)
+    vault.delete_file(relpath)
+    assert not (tmp_path / relpath).exists()
+
+
+def test_delete_file_rejects_escape(tmp_path: Path):
+    with pytest.raises(ValueError):
+        Store(tmp_path).delete_file("../outside")

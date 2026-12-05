@@ -1,0 +1,61 @@
+from pathlib import Path
+
+import httpx
+
+from jmapvault.config import ProfileConfig
+from jmapvault.engine import NullReporter, run_backup
+from jmapvault.session import connect
+from tests.fake_jmap import BASE
+
+RAW_1 = b"From: bob@example.com\r\nSubject: one\r\n\r\nfirst\r\n"
+RAW_2 = b"From: bob@example.com\r\nSubject: two\r\n\r\nsecond\r\n"
+RAW_3 = b"From: bob@example.com\r\nSubject: three\r\n\r\nthird\r\n"
+
+
+class RecordingReporter:
+    def __init__(self) -> None:
+        self.events: list[tuple] = []
+        self.messages: list[str] = []
+
+    def start(self, data_type: str, total: int | None) -> None:
+        self.events.append(("start", data_type, total))
+
+    def advance(self, data_type: str, n: int = 1, bytes: int = 0) -> None:
+        self.events.append(("advance", data_type, n, bytes))
+
+    def finish(self, data_type: str) -> None:
+        self.events.append(("finish", data_type))
+
+    def log(self, message: str) -> None:
+        self.messages.append(message)
+
+
+def make_profile(destination: Path, **overrides) -> ProfileConfig:
+    values = {
+        "user": "alice@example.com",
+        "server": BASE,
+        "destination": str(destination),
+        "types": ["mail"],
+        **overrides,
+    }
+    return ProfileConfig.model_validate(values)
+
+
+async def backup(profile: ProfileConfig, *, only=None, dry_run=False, reporter=None):
+    client = await connect(profile, httpx.BasicAuth("alice@example.com", "pw"))
+    async with client:
+        return await run_backup(
+            profile, client, only=only, dry_run=dry_run, reporter=reporter or NullReporter()
+        )
+
+
+def snapshot(directory: Path) -> dict[str, bytes]:
+    return {
+        str(path.relative_to(directory)): path.read_bytes()
+        for path in sorted(directory.rglob("*"))
+        if path.is_file()
+    }
+
+
+def object_files(destination: Path, account: str = "A1") -> list[Path]:
+    return sorted((destination / account / "mail" / "objects").rglob("*.eml*"))

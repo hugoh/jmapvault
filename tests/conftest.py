@@ -1,6 +1,11 @@
+from pathlib import Path
+
 import keyring
 import pytest
+import respx
 from keyring.backend import KeyringBackend
+
+from tests.fake_jmap import FakeJMAPServer
 
 
 class InMemoryKeyring(KeyringBackend):
@@ -39,3 +44,16 @@ def clean_env(monkeypatch, tmp_path):
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
+
+
+@pytest.fixture
+def server():
+    fake = FakeJMAPServer()
+    with respx.mock:
+        fake.install()
+        yield fake
+
+
+@pytest.fixture
+def destination(tmp_path) -> Path:
+    return tmp_path / "backup"

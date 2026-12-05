@@ -166,7 +166,7 @@ simple to reason about and to restore.
       identities.json
       vacation.json
       quota.json
-    .trash/                  # tombstoned items when allow_delete = false
+    .trash/                  # contacts/calendars/...; mail never uses it (see below)
 ```
 
 All writes go to a temp file in the same directory, `fsync`, then `rename`.
@@ -238,20 +238,32 @@ Per account, per data type:
    `/get` in batches, write. The captured state is stored only if the whole
    listing was processed without item errors; otherwise the next run repeats
    the full sync and skips items already in `items` whose file exists
-   (resumable, idempotent). Until incremental sync lands, this full sync also
-   runs when a state exists (new mail is picked up; deletions and keyword
-   changes are not).
-2. Stored state → **incremental**: `/changes(sinceState)` until
-   `hasMoreChanges` is false.
-   - `created` → fetch and write.
-   - `updated` → for email, update `meta` only (content is immutable); for
-     other types, rewrite the JSON and exports.
-   - `destroyed` → tombstone (`deleted_at`). With `allow_delete = true`,
-     remove files once the tombstone is older than `delete_grace_days`;
-     otherwise move them to `.trash/`.
-3. `cannotCalculateChanges` (`ResyncRequiredError` in jmaplib) → **resync**:
-   list all ids, diff with `items`, fetch missing, tombstone vanished. Never
-   re-download content already present (match by id, then by sha256).
+   (resumable, idempotent). The full listing also tombstones live ids missing
+   from it and refreshes `meta` of ids already present.
+2. Stored state → **incremental**: `/changes(sinceState, maxChanges)` until
+   `hasMoreChanges` is false (`changes.collect_changes`, shared by all types).
+   The pages are merged: created-then-destroyed cancels out, created+updated is
+   created.
+   - `created` → fetch and write (skipped if already live with its file).
+   - `updated` → for email, `Email/get` of `mailboxIds` and `keywords` only and
+     update `meta` (content is immutable); for other types, rewrite the JSON
+     and exports.
+   - `destroyed` → tombstone (`deleted_at`).
+   - Mailboxes: `Mailbox/changes`; if anything changed, all mailboxes are
+     re-fetched and `mailboxes.json` is rewritten.
+   - The new state is stored in the same transaction as the tombstones, and
+     only when the type had no errors.
+   - Deletion policy: with `allow_delete = true`, a tombstone older than
+     `delete_grace_days` is purged from `items` and its file removed, unless a
+     live item (any account) still points at the same file. With
+     `allow_delete = false` tombstones stay in `state.db` forever and are left
+     out of `index.jsonl`. Mail files are never moved to `.trash/`: they are
+     content-addressed and shared between items, so moving one would break the
+     others; contacts and calendars (one file per item) will use `.trash/`.
+3. `cannotCalculateChanges` (`ResyncRequired` in `jmapvault.changes`) →
+   **resync**: list all ids, diff with `items`, fetch missing, tombstone
+   vanished, refresh `meta` of the present ones, then store the state read
+   before listing. Never re-download content already present.
 
 Mailboxes, address books and calendars (containers) are synced before their
 items. Email blobs are downloaded concurrently, bounded by `concurrency`.

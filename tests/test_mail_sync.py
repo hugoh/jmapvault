@@ -1,84 +1,22 @@
 import json
-from pathlib import Path
 
-import httpx
 import pytest
-import respx
 
-from jmapvault.config import ProfileConfig
-from jmapvault.engine import NullReporter, run_backup
 from jmapvault.lock import LockHeldError, run_lock
-from jmapvault.session import connect
 from jmapvault.state import StateDB, state_db_path
-from tests.fake_jmap import BASE, CONTACTS, FakeJMAPServer
+from tests.fake_jmap import CONTACTS
+from tests.mail_helpers import (
+    RAW_1,
+    RAW_2,
+    RAW_3,
+    RecordingReporter,
+    backup,
+    make_profile,
+    object_files,
+    snapshot,
+)
 
 pytestmark = pytest.mark.anyio
-
-RAW_1 = b"From: bob@example.com\r\nSubject: one\r\n\r\nfirst\r\n"
-RAW_2 = b"From: bob@example.com\r\nSubject: two\r\n\r\nsecond\r\n"
-RAW_3 = b"From: bob@example.com\r\nSubject: three\r\n\r\nthird\r\n"
-
-
-class RecordingReporter:
-    def __init__(self) -> None:
-        self.events: list[tuple] = []
-        self.messages: list[str] = []
-
-    def start(self, data_type: str, total: int | None) -> None:
-        self.events.append(("start", data_type, total))
-
-    def advance(self, data_type: str, n: int = 1, bytes: int = 0) -> None:
-        self.events.append(("advance", data_type, n, bytes))
-
-    def finish(self, data_type: str) -> None:
-        self.events.append(("finish", data_type))
-
-    def log(self, message: str) -> None:
-        self.messages.append(message)
-
-
-@pytest.fixture
-def server():
-    fake = FakeJMAPServer()
-    with respx.mock:
-        fake.install()
-        yield fake
-
-
-@pytest.fixture
-def destination(tmp_path) -> Path:
-    return tmp_path / "backup"
-
-
-def make_profile(destination: Path, **overrides) -> ProfileConfig:
-    values = {
-        "user": "alice@example.com",
-        "server": BASE,
-        "destination": str(destination),
-        "types": ["mail"],
-        **overrides,
-    }
-    return ProfileConfig.model_validate(values)
-
-
-async def backup(profile: ProfileConfig, *, only=None, dry_run=False, reporter=None):
-    client = await connect(profile, httpx.BasicAuth("alice@example.com", "pw"))
-    async with client:
-        return await run_backup(
-            profile, client, only=only, dry_run=dry_run, reporter=reporter or NullReporter()
-        )
-
-
-def snapshot(directory: Path) -> dict[str, bytes]:
-    return {
-        str(path.relative_to(directory)): path.read_bytes()
-        for path in sorted(directory.rglob("*"))
-        if path.is_file()
-    }
-
-
-def object_files(destination: Path, account: str = "A1") -> list[Path]:
-    return sorted((destination / account / "mail" / "objects").rglob("*.eml*"))
 
 
 async def test_full_sync_writes_blobs_index_mailboxes_items_and_state(server, destination):
@@ -115,7 +53,7 @@ async def test_full_sync_writes_blobs_index_mailboxes_items_and_state(server, de
         assert item.meta["threadId"] == first.thread_id
         assert item.meta["from"] == [{"name": None, "email": "bob@example.com"}]
         assert db.get_sync_state("A1", "Email") == server.accounts["A1"].email_state
-        assert db.get_sync_state("A1", "Mailbox") == "ms1"
+        assert db.get_sync_state("A1", "Mailbox") == server.accounts["A1"].mailbox_state
         run = db.recent_runs(1)[0]
         assert run.exit_code == 0
         assert not run.dry_run
@@ -185,18 +123,20 @@ async def test_rerun_after_success_downloads_nothing(server, destination):
     assert len(object_files(destination)) == 2
 
 
-async def test_live_item_with_missing_file_is_downloaded_again(server, destination):
+async def test_live_item_with_missing_file_is_downloaded_again_on_resync(server, destination):
     server.add_email("A1", RAW_1)
     profile = make_profile(destination)
     await backup(profile)
     object_files(destination)[0].unlink()
+    server.add_email("A1", RAW_2)
+    server.expire_changes_before("A1", server.accounts["A1"].email_state)
     server.downloads.clear()
 
     report = await backup(profile)
 
     assert report.exit_code == 0
-    assert server.downloads == ["b1"]
-    assert len(object_files(destination)) == 1
+    assert sorted(server.downloads) == ["b1", "b2"]
+    assert len(object_files(destination)) == 2
 
 
 async def test_query_is_paged(server, destination):
@@ -233,7 +173,7 @@ async def test_dry_run_writes_nothing_and_reports_the_plan(server, destination):
     assert report.dry_run
     assert not destination.exists()
     assert server.downloads == []
-    assert any("mail: 2 to download" in message for message in reporter.messages)
+    assert any("mail: 2 new" in message for message in reporter.messages)
     assert report.stats["A1/mail"].new == 2
 
 
@@ -248,7 +188,7 @@ async def test_dry_run_leaves_an_existing_backup_untouched(server, destination):
     await backup(profile, dry_run=True, reporter=reporter)
 
     assert snapshot(destination) == before
-    assert any("mail: 1 to download" in message for message in reporter.messages)
+    assert any("mail: 1 new" in message for message in reporter.messages)
     with StateDB(state_db_path(destination)) as db:
         assert len(db.recent_runs(5)) == 1
 

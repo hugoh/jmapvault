@@ -7,7 +7,9 @@ from anyio import to_thread
 from jmap.core.errors import JMAPError
 from jmap.models.mail.objects import Email
 
+from jmapvault.changes import ChangeSet, ResyncRequired, collect_changes
 from jmapvault.engine import Plan, SyncContext, describe_error
+from jmapvault.state import Item
 from jmapvault.store import atomic_write_json, atomic_write_jsonl
 
 EMAIL_STATE = "Email"
@@ -24,14 +26,25 @@ EMAIL_PROPERTIES = [
     "subject",
     "from",
 ]
+MUTABLE_PROPERTIES = ["mailboxIds", "keywords"]
 RECEIVED_AT_ASCENDING = [{"property": "receivedAt", "isAscending": True}]
 
 
 @dataclass
 class MailPlan(Plan):
     email_state: str | None = None
-    email_ids: list[str] = field(default_factory=list)
     missing_ids: list[str] = field(default_factory=list)
+    refresh_ids: list[str] = field(default_factory=list)
+    destroyed_ids: list[str] = field(default_factory=list)
+    mailbox_state: str | None = None
+    mailboxes_changed: bool = True
+    listing: bool = False
+    resync: bool = False
+    purgeable: int = 0
+
+    @property
+    def is_noop(self) -> bool:
+        return not (self.missing_ids or self.refresh_ids or self.destroyed_ids)
 
 
 @dataclass
@@ -43,12 +56,10 @@ class _Downloaded:
 
 
 class MailSyncer:
-    """Full, resumable and idempotent mail sync.
+    """Mail sync: full listing without a stored state, ``/changes`` with one.
 
-    Used whenever it runs, including when an Email sync state already exists: until
-    incremental ``/changes`` sync lands it re-lists the account and fetches only what
-    ``items`` does not hold, so new mail is picked up but server-side deletions and
-    keyword changes are not.
+    ``cannotCalculateChanges`` falls back to a resync: list everything, fetch what is
+    missing, tombstone what vanished and refresh the metadata of what is present.
     """
 
     data_type = "mail"
@@ -61,19 +72,84 @@ class MailSyncer:
         return self._page_size or min(ctx.client.session.limits.max_objects_in_get, MAX_PAGE_SIZE)
 
     async def plan(self, ctx: SyncContext) -> MailPlan:
+        since = ctx.state.get_sync_state(ctx.account_id, EMAIL_STATE)
+        if since is not None:
+            try:
+                changes = await collect_changes(
+                    ctx.client, ctx.account_id, EMAIL_STATE, since, self._page_size_for(ctx)
+                )
+            except ResyncRequired:
+                ctx.reporter.log(
+                    f"{ctx.account_id} mail: server cannot calculate changes since {since}; "
+                    "resyncing from a full listing"
+                )
+                plan = await self._plan_listing(ctx)
+                plan.resync = True
+                return self._finish_plan(ctx, plan)
+            return self._finish_plan(ctx, await self._plan_incremental(ctx, changes))
+        return self._finish_plan(ctx, await self._plan_listing(ctx))
+
+    def _finish_plan(self, ctx: SyncContext, plan: MailPlan) -> MailPlan:
+        if ctx.profile.allow_delete:
+            plan.purgeable = len(self._expired_tombstones(ctx))
+        plan.count = len(plan.missing_ids)
+        parts = [f"{len(plan.missing_ids)} new"]
+        if not plan.listing:
+            parts.append(f"{len(plan.refresh_ids)} updated")
+        parts.append(f"{len(plan.destroyed_ids)} deleted")
+        if plan.purgeable:
+            parts.append(f"{plan.purgeable} to purge")
+        prefix = "resync: " if plan.resync else ""
+        plan.summary = prefix + ", ".join(parts)
+        return plan
+
+    async def _plan_incremental(self, ctx: SyncContext, changes: ChangeSet) -> MailPlan:
+        missing = list(changes.created)
+        refresh: list[str] = []
+        for email_id in changes.updated:
+            (refresh if self._is_present(ctx, email_id) else missing).append(email_id)
+        plan = MailPlan(
+            count=0,
+            summary="",
+            email_state=changes.new_state,
+            missing_ids=[i for i in missing if not self._is_present(ctx, i)],
+            refresh_ids=refresh,
+            destroyed_ids=list(changes.destroyed),
+        )
+        await self._plan_mailboxes(ctx, plan)
+        return plan
+
+    async def _plan_mailboxes(self, ctx: SyncContext, plan: MailPlan) -> None:
+        since = ctx.state.get_sync_state(ctx.account_id, MAILBOX_STATE)
+        if since is None:
+            return
+        try:
+            changes = await collect_changes(
+                ctx.client, ctx.account_id, MAILBOX_STATE, since, self._page_size_for(ctx)
+            )
+        except ResyncRequired:
+            return
+        plan.mailboxes_changed = not changes.is_empty
+        plan.mailbox_state = changes.new_state
+
+    async def _plan_listing(self, ctx: SyncContext) -> MailPlan:
         # The state must be read before listing so changes made while listing are
         # picked up by the next incremental run.
         snapshot = await ctx.client.call(
             "Email/get", {"ids": [], "properties": ["id"]}, account_id=ctx.account_id
         )
         email_ids = await self._list_email_ids(ctx)
-        missing = [email_id for email_id in email_ids if not self._is_present(ctx, email_id)]
+        listed = set(email_ids)
+        present = [i for i in email_ids if self._is_present(ctx, i)]
+        present_set = set(present)
         return MailPlan(
-            count=len(missing),
-            summary=f"{len(missing)} to download",
+            count=0,
+            summary="",
             email_state=snapshot.state,
-            email_ids=email_ids,
-            missing_ids=missing,
+            missing_ids=[i for i in email_ids if i not in present_set],
+            refresh_ids=present,
+            destroyed_ids=sorted(ctx.state.live_item_ids(ctx.account_id, EMAIL_STATE) - listed),
+            listing=True,
         )
 
     async def _list_email_ids(self, ctx: SyncContext) -> list[str]:
@@ -104,21 +180,88 @@ class MailSyncer:
 
     async def apply(self, ctx: SyncContext, plan: Plan) -> None:
         assert isinstance(plan, MailPlan)
-        mailbox_state = await self._write_mailboxes(ctx)
-        ctx.reporter.start(self.data_type, len(plan.missing_ids))
+        mailbox_state = plan.mailbox_state
+        if plan.mailboxes_changed:
+            mailbox_state = await self._write_mailboxes(ctx)
+        ctx.reporter.start(self.data_type, len(plan.missing_ids) + len(plan.refresh_ids))
         try:
             page_size = self._page_size_for(ctx)
             for start in range(0, len(plan.missing_ids), page_size):
                 await self._sync_batch(ctx, plan.missing_ids[start : start + page_size])
+            for start in range(0, len(plan.refresh_ids), page_size):
+                await self._refresh_batch(ctx, plan.refresh_ids[start : start + page_size])
         finally:
             ctx.reporter.finish(self.data_type)
-        self._write_index(ctx)
-        if ctx.stats.errors == 0:
-            with ctx.state.transaction():
+        with ctx.state.transaction():
+            ctx.stats.deleted += ctx.state.tombstone_items(
+                ctx.account_id, EMAIL_STATE, plan.destroyed_ids
+            )
+            if ctx.stats.errors == 0:
                 if plan.email_state:
                     ctx.state.set_sync_state(ctx.account_id, EMAIL_STATE, plan.email_state)
                 if mailbox_state:
                     ctx.state.set_sync_state(ctx.account_id, MAILBOX_STATE, mailbox_state)
+        if (
+            not plan.is_noop
+            or not ctx.store.absolute(ctx.store.mail_index_path(ctx.account_id)).exists()
+        ):
+            self._write_index(ctx)
+        if ctx.profile.allow_delete:
+            self._purge_expired(ctx)
+
+    def _expired_tombstones(self, ctx: SyncContext) -> list[Item]:
+        return [
+            item
+            for item in ctx.state.tombstones_older_than(ctx.profile.delete_grace_days)
+            if item.account_id == ctx.account_id and item.data_type == EMAIL_STATE
+        ]
+
+    def _purge_expired(self, ctx: SyncContext) -> None:
+        for item in self._expired_tombstones(ctx):
+            with ctx.state.transaction():
+                if not ctx.state.has_live_item_with_path(item.path):
+                    ctx.store.delete_file(item.path)
+                ctx.state.purge_item(item.account_id, item.data_type, item.item_id)
+
+    async def _refresh_batch(self, ctx: SyncContext, email_ids: list[str]) -> None:
+        try:
+            response = await ctx.client.call(
+                "Email/get",
+                {"ids": email_ids, "properties": MUTABLE_PROPERTIES},
+                account_id=ctx.account_id,
+            )
+        except JMAPError as error:
+            ctx.record_error(describe_error(error))
+            ctx.reporter.advance(self.data_type, len(email_ids))
+            return
+        with ctx.state.transaction():
+            for email in response.items:
+                assert email.id is not None
+                if self._refresh_meta(ctx, email):
+                    ctx.stats.updated += 1
+        ctx.reporter.advance(self.data_type, len(email_ids))
+
+    def _refresh_meta(self, ctx: SyncContext, email: Email) -> bool:
+        assert email.id is not None
+        existing = ctx.state.get_item(ctx.account_id, EMAIL_STATE, email.id)
+        if existing is None or existing.deleted_at is not None:
+            return False
+        meta = {
+            **existing.meta,
+            "mailboxIds": email.mailbox_ids or {},
+            "keywords": email.keywords or {},
+        }
+        if meta == existing.meta:
+            return False
+        ctx.state.upsert_item(
+            ctx.account_id,
+            EMAIL_STATE,
+            email.id,
+            path=existing.path,
+            sha256=existing.sha256,
+            meta=meta,
+        )
+        return True
 
     async def _write_mailboxes(self, ctx: SyncContext) -> str | None:
         response = await ctx.client.call("Mailbox/get", {"ids": None}, account_id=ctx.account_id)
