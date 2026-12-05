@@ -148,3 +148,26 @@ def test_runs(db: StateDB, clock: FakeClock):
     assert runs[1].errors == [{"message": "x"}]
     assert runs[1].finished_at == "2026-12-05T10:00:05Z"
     assert len(db.recent_runs(limit=1)) == 1
+
+
+def test_live_items_excludes_tombstones(db: StateDB):
+    for item_id in ("e1", "e2"):
+        db.upsert_item("a1", "Email", item_id, path=item_id, sha256=item_id, meta={"k": 1})
+    db.upsert_item("a2", "Email", "other", path="o", sha256="o", meta={})
+    db.tombstone_items("a1", "Email", ["e2"])
+
+    assert [(i.item_id, i.meta) for i in db.live_items("a1", "Email")] == [("e1", {"k": 1})]
+
+
+def test_read_only_open_reads_without_writing(tmp_path: Path):
+    path = tmp_path / ".jmapvault" / "state.db"
+    with StateDB(path) as writable:
+        writable.set_sync_state("a1", "Email", "s1")
+    before = sorted(p.name for p in path.parent.iterdir())
+
+    with StateDB(path, read_only=True) as readonly:
+        assert readonly.get_sync_state("a1", "Email") == "s1"
+        with pytest.raises(sqlite3.OperationalError):
+            readonly.set_sync_state("a1", "Email", "s2")
+
+    assert sorted(p.name for p in path.parent.iterdir()) == before

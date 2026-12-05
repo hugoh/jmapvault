@@ -129,8 +129,16 @@ def _run_from_row(row: sqlite3.Row) -> RunRow:
 
 
 class StateDB:
-    def __init__(self, path: Path, *, clock: Clock = utc_now) -> None:
+    def __init__(self, path: Path, *, clock: Clock = utc_now, read_only: bool = False) -> None:
         self._clock = clock
+        if read_only:
+            # immutable=1 skips locking and WAL/SHM files so a dry run leaves the
+            # destination byte-for-byte unchanged; it assumes no run is writing.
+            self._connection = sqlite3.connect(
+                f"{path.resolve().as_uri()}?mode=ro&immutable=1", uri=True, isolation_level=None
+            )
+            self._connection.row_factory = sqlite3.Row
+            return
         path.parent.mkdir(parents=True, exist_ok=True)
         self._connection = sqlite3.connect(path, isolation_level=None)
         self._connection.row_factory = sqlite3.Row
@@ -257,6 +265,14 @@ class StateDB:
             (account_id, data_type),
         )
         return {row["item_id"] for row in rows}
+
+    def live_items(self, account_id: str, data_type: str) -> list[Item]:
+        rows = self._connection.execute(
+            "SELECT * FROM items "
+            "WHERE account_id = ? AND data_type = ? AND deleted_at IS NULL ORDER BY item_id",
+            (account_id, data_type),
+        ).fetchall()
+        return [_item_from_row(row) for row in rows]
 
     def tombstone_items(self, account_id: str, data_type: str, item_ids: list[str]) -> int:
         now = self._now()

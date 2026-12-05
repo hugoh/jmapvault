@@ -1,13 +1,14 @@
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, get_args
 
 import anyio
 import httpx
 import typer
 from jmap import JMAPError
+from jmap.aio import AsyncJMAPClient
 from jmap.core.session import Session
 from rich.console import Console
 from rich.logging import RichHandler
@@ -15,6 +16,7 @@ from rich.logging import RichHandler
 from jmapvault.config import (
     AuthMethod,
     Config,
+    DataType,
     ProfileConfig,
     default_config_path,
     load_config,
@@ -25,9 +27,12 @@ from jmapvault.config import (
 from jmapvault.credentials import build_auth, store_secret
 from jmapvault.discovery import discover_session
 from jmapvault.discovery_view import render_report
+from jmapvault.engine import run_backup
 from jmapvault.errors import JmapvaultError
 from jmapvault.exit_codes import ExitCode
 from jmapvault.meta import ensure_meta
+from jmapvault.runreport import RunReport
+from jmapvault.runreport_view import EchoReporter, render_run_report
 from jmapvault.session import connect
 from jmapvault.state import StateDB, state_db_path
 from jmapvault.status_view import render_status
@@ -90,9 +95,57 @@ def discover(
 
 
 @app.command()
-def backup() -> None:
+def backup(
+    ctx: typer.Context,
+    only: Annotated[
+        str | None,
+        typer.Option(help="Comma-separated data types to back up (default: all configured)."),
+    ] = None,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Show what would change; write nothing.")
+    ] = False,
+    concurrency: Annotated[
+        int | None,
+        typer.Option(min=1, help="Parallel downloads (overrides the profile)."),
+    ] = None,
+) -> None:
     """Run a backup."""
-    _stub("backup")
+    requested = _parse_types(only)
+    profile = _load_profile(_options(ctx))
+    if concurrency is not None:
+        profile = profile.model_copy(update={"concurrency": concurrency})
+    console = Console()
+
+    async def run(client: AsyncJMAPClient) -> RunReport:
+        return await run_backup(
+            profile,
+            client,
+            only=requested,
+            dry_run=dry_run,
+            reporter=EchoReporter(console),
+        )
+
+    try:
+        if not dry_run:
+            ensure_meta(profile.destination, server=profile.server, user=profile.user)
+        report = _connect_and_run(profile, run)
+    except JmapvaultError as error:
+        raise _fail(str(error)) from error
+    render_run_report(report, console)
+    raise typer.Exit(report.exit_code)
+
+
+def _parse_types(value: str | None) -> set[str] | None:
+    if value is None:
+        return None
+    requested = {name.strip() for name in value.split(",") if name.strip()}
+    known = set(get_args(DataType))
+    unknown = sorted(requested - known)
+    if unknown:
+        raise _fail(
+            f"unknown data type(s) {', '.join(unknown)}; choose from {', '.join(sorted(known))}"
+        )
+    return requested
 
 
 @app.command()
@@ -187,22 +240,32 @@ def _load_profile(options: Options) -> ProfileConfig:
 
 
 def _with_session[T](options: Options, use: Callable[[Session], T]) -> T:
-    profile = _load_profile(options)
+    async def run(client: AsyncJMAPClient) -> T:
+        return use(client.session)
+
+    return _connect_and_run(_load_profile(options), run)
+
+
+def _connect_and_run[T](
+    profile: ProfileConfig, use: Callable[[AsyncJMAPClient], Awaitable[T]]
+) -> T:
     try:
         auth = build_auth(profile)
-        return anyio.run(_fetch_session, profile, auth, use)
+        return anyio.run(_in_client, profile, auth, use)
     except JmapvaultError as error:
         raise _fail(str(error)) from error
     except (JMAPError, ValueError) as error:
         raise _fail(f"connection failed: {error}") from error
 
 
-async def _fetch_session[T](
-    profile: ProfileConfig, auth: httpx.Auth, use: Callable[[Session], T]
+async def _in_client[T](
+    profile: ProfileConfig,
+    auth: httpx.Auth,
+    use: Callable[[AsyncJMAPClient], Awaitable[T]],
 ) -> T:
     client = await connect(profile, auth)
     async with client:
-        return use(client.session)
+        return await use(client)
 
 
 def _print_session(session: Session) -> None:

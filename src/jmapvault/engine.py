@@ -1,0 +1,232 @@
+import time
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+import anyio
+from jmap.aio import AsyncJMAPClient
+from jmap.core.ids import Id
+from jmap.core.session import CORE_URN, Session
+
+from jmapvault.config import ProfileConfig
+from jmapvault.exit_codes import ExitCode
+from jmapvault.lock import run_lock
+from jmapvault.runreport import ErrorEntry, RunReport, TypeStats, write_run_report
+from jmapvault.state import StateDB, state_db_path, utc_now
+from jmapvault.store import Store
+
+
+class Reporter(Protocol):
+    def start(self, data_type: str, total: int | None) -> None: ...
+
+    def advance(self, data_type: str, n: int = 1, bytes: int = 0) -> None: ...
+
+    def finish(self, data_type: str) -> None: ...
+
+    def log(self, message: str) -> None: ...
+
+
+class NullReporter:
+    def start(self, data_type: str, total: int | None) -> None:
+        pass
+
+    def advance(self, data_type: str, n: int = 1, bytes: int = 0) -> None:
+        pass
+
+    def finish(self, data_type: str) -> None:
+        pass
+
+    def log(self, message: str) -> None:
+        pass
+
+
+@dataclass
+class Plan:
+    """What a syncer would do; ``summary`` reads after "<account> <type>: "."""
+
+    count: int
+    summary: str
+
+
+@dataclass
+class SyncContext:
+    client: AsyncJMAPClient
+    account_id: Id
+    data_type: str
+    state: StateDB
+    store: Store
+    profile: ProfileConfig
+    reporter: Reporter
+    errors: list[ErrorEntry]
+    limiter: anyio.CapacityLimiter
+    dry_run: bool
+    stats: TypeStats
+
+    def record_error(self, message: str, *, item_id: str | None = None) -> None:
+        self.stats.errors += 1
+        self.errors.append(
+            ErrorEntry(
+                account=self.account_id,
+                data_type=self.data_type,
+                item_id=item_id,
+                message=message,
+            )
+        )
+
+
+class Syncer(Protocol):
+    data_type: str
+    capability: str
+
+    async def plan(self, ctx: SyncContext) -> Plan: ...
+
+    async def apply(self, ctx: SyncContext, plan: Plan) -> None: ...
+
+
+def stats_key(account_id: str, data_type: str) -> str:
+    return f"{account_id}/{data_type}"
+
+
+def describe_error(error: BaseException) -> str:
+    return f"{type(error).__name__}: {error}"
+
+
+async def run_backup(
+    profile: ProfileConfig,
+    client: AsyncJMAPClient,
+    *,
+    only: set[str] | None,
+    dry_run: bool,
+    reporter: Reporter,
+    syncers: Mapping[str, Syncer] | None = None,
+) -> RunReport:
+    """Run every configured, requested and advertised data type for the chosen accounts.
+
+    A dry run takes no lock, never calls ``begin_run`` and writes nothing: it reads an
+    existing state.db read-only (immutable) and falls back to an in-memory database
+    when there is none, so ``plan()`` still sees "nothing synced yet".
+    """
+    if syncers is None:
+        from jmapvault.syncers import default_syncers
+
+        syncers = default_syncers()
+    destination = profile.destination
+    if dry_run:
+        with _dry_run_state(destination) as state:
+            return await _execute(profile, client, state, only, True, reporter, syncers)
+    with run_lock(destination), StateDB(state_db_path(destination)) as state:
+        run_id = state.begin_run(dry_run=False)
+        report = await _execute(profile, client, state, only, False, reporter, syncers)
+        state.finish_run(
+            run_id,
+            exit_code=report.exit_code,
+            stats=report.stats_payload(),
+            errors=report.errors_payload(),
+        )
+        write_run_report(destination, report)
+    return report
+
+
+def _dry_run_state(destination: Path) -> StateDB:
+    path = state_db_path(destination)
+    if path.exists():
+        return StateDB(path, read_only=True)
+    return StateDB(Path(":memory:"))
+
+
+async def _execute(
+    profile: ProfileConfig,
+    client: AsyncJMAPClient,
+    state: StateDB,
+    only: set[str] | None,
+    dry_run: bool,
+    reporter: Reporter,
+    syncers: Mapping[str, Syncer],
+) -> RunReport:
+    started_at = utc_now()
+    session = client.session
+    errors: list[ErrorEntry] = []
+    stats: dict[str, TypeStats] = {}
+    limiter = anyio.CapacityLimiter(
+        max(1, min(profile.concurrency, session.limits.max_concurrent_requests))
+    )
+    store = Store(profile.destination)
+    selected = [
+        syncers[name]
+        for name in profile.types
+        if name in syncers and (only is None or name in only)
+    ]
+    known_accounts, unknown_accounts = _resolve_accounts(profile, session)
+    for account_id in unknown_accounts:
+        errors.append(
+            ErrorEntry(account=account_id, message=f"account {account_id!r} not found in session")
+        )
+    for syncer in selected:
+        for account_id in _accounts_for(syncer, profile, session, known_accounts):
+            type_stats = TypeStats()
+            stats[stats_key(account_id, syncer.data_type)] = type_stats
+            ctx = SyncContext(
+                client=client,
+                account_id=account_id,
+                data_type=syncer.data_type,
+                state=state,
+                store=store,
+                profile=profile,
+                reporter=reporter,
+                errors=errors,
+                limiter=limiter,
+                dry_run=dry_run,
+                stats=type_stats,
+            )
+            await _run_syncer(syncer, ctx)
+    return RunReport(
+        started_at=started_at,
+        finished_at=utc_now(),
+        dry_run=dry_run,
+        exit_code=ExitCode.PARTIAL if errors else ExitCode.OK,
+        stats=stats,
+        errors=errors,
+    )
+
+
+async def _run_syncer(syncer: Syncer, ctx: SyncContext) -> None:
+    began = time.monotonic()
+    try:
+        plan = await syncer.plan(ctx)
+        if ctx.dry_run:
+            ctx.stats.new = plan.count
+            ctx.reporter.log(f"{ctx.account_id} {ctx.data_type}: {plan.summary}")
+        else:
+            await syncer.apply(ctx, plan)
+    except Exception as error:
+        ctx.record_error(describe_error(error))
+    ctx.stats.duration = time.monotonic() - began
+
+
+def _resolve_accounts(profile: ProfileConfig, session: Session) -> tuple[list[Id], list[Id]]:
+    if profile.accounts == "primary":
+        return [], []
+    if profile.accounts == "all":
+        return list(session.accounts), []
+    requested = [Id(account_id) for account_id in profile.accounts]
+    known = [account_id for account_id in requested if account_id in session.accounts]
+    unknown = [account_id for account_id in requested if account_id not in session.accounts]
+    return known, unknown
+
+
+def _accounts_for(
+    syncer: Syncer, profile: ProfileConfig, session: Session, chosen: list[Id]
+) -> list[Id]:
+    if profile.accounts == "primary":
+        primary = (
+            session.primary_account_for(syncer.capability)
+            or session.primary_account_for(CORE_URN)
+            or session.implied_account()
+        )
+        chosen = [primary] if primary else []
+    return [
+        account_id
+        for account_id in chosen
+        if syncer.capability in session.accounts[account_id].account_capabilities
+    ]

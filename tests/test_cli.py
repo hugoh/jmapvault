@@ -8,7 +8,9 @@ from typer.testing import CliRunner
 
 from jmapvault.cli import app
 from jmapvault.exit_codes import ExitCode
+from jmapvault.lock import run_lock
 from jmapvault.state import StateDB, state_db_path
+from tests.fake_jmap import FakeJMAPServer
 
 runner = CliRunner()
 
@@ -321,9 +323,8 @@ def test_discover_connection_failure_exits_2(config_path, destination, monkeypat
     assert result.exit_code == ExitCode.FATAL
 
 
-@pytest.mark.parametrize("command", ["backup", "verify"])
-def test_unimplemented_commands_exit_2(config_path, command):
-    result = invoke(config_path, command)
+def test_unimplemented_commands_exit_2(config_path):
+    result = invoke(config_path, "verify")
 
     assert result.exit_code == ExitCode.FATAL
     assert "not implemented yet" in result.output
@@ -349,3 +350,114 @@ def test_status_shows_recorded_runs(config_path, destination):
 
     assert result.exit_code == ExitCode.OK, result.output
     assert "No runs recorded yet." not in result.output
+
+
+RAW_1 = b"Subject: one\r\n\r\nfirst\r\n"
+RAW_2 = b"Subject: two\r\n\r\nsecond\r\n"
+
+
+@pytest.fixture
+def server():
+    fake = FakeJMAPServer()
+    with respx.mock:
+        fake.install()
+        yield fake
+
+
+@pytest.fixture
+def configured(config_path, destination, monkeypatch):
+    configure(config_path, destination, monkeypatch)
+    return config_path
+
+
+def test_backup_downloads_mail_and_prints_a_summary(configured, destination, server):
+    server.add_email("A1", RAW_1)
+    server.add_email("A1", RAW_2)
+
+    result = invoke(configured, "backup")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert "A1" in result.output
+    assert "mail" in result.output
+    assert len(list((destination / "A1" / "mail" / "objects").rglob("*.eml"))) == 2
+    with StateDB(state_db_path(destination)) as db:
+        assert db.get_sync_state("A1", "Email") is not None
+
+
+def test_backup_dry_run_prints_the_plan_and_writes_nothing(configured, destination, server):
+    server.add_email("A1", RAW_1)
+    server.add_email("A1", RAW_2)
+    before = sorted(p.relative_to(destination) for p in destination.rglob("*"))
+
+    result = invoke(configured, "backup", "--dry-run")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert "mail: 2 to download" in result.output
+    assert sorted(p.relative_to(destination) for p in destination.rglob("*")) == before
+    assert server.downloads == []
+
+
+def test_backup_reports_item_errors_with_exit_1(configured, server):
+    server.add_email("A1", RAW_1)
+    bad = server.add_email("A1", RAW_2)
+    server.failing_blobs = {bad.blob_id}
+
+    result = invoke(configured, "backup")
+
+    assert result.exit_code == ExitCode.PARTIAL, result.output
+    assert bad.id in result.output
+
+
+def test_backup_only_filters_types(configured, server):
+    server.add_email("A1", RAW_1)
+
+    result = invoke(configured, "backup", "--only", "contacts")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert server.downloads == []
+
+
+def test_backup_only_rejects_unknown_types(configured, server):
+    result = invoke(configured, "backup", "--only", "mail,bogus")
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "bogus" in result.output
+
+
+def test_backup_concurrency_override(configured, server):
+    server.add_email("A1", RAW_1)
+
+    result = invoke(configured, "backup", "--concurrency", "1")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert server.downloads == ["b1"]
+
+
+def test_backup_with_lock_held_exits_2(configured, destination, server):
+    with run_lock(destination):
+        result = invoke(configured, "backup")
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "lock" in result.output
+
+
+def test_backup_with_bad_credentials_exits_2(configured):
+    with respx.mock:
+        respx.get("https://mail.example.com/.well-known/jmap").mock(
+            return_value=httpx.Response(401, headers={"WWW-Authenticate": 'Basic realm="x"'})
+        )
+
+        result = invoke(configured, "backup")
+
+    assert result.exit_code == ExitCode.FATAL
+
+
+def test_backup_connection_failure_exits_2(configured):
+    with respx.mock:
+        respx.get("https://mail.example.com/.well-known/jmap").mock(
+            side_effect=httpx.ConnectError("boom")
+        )
+
+        result = invoke(configured, "backup")
+
+    assert result.exit_code == ExitCode.FATAL

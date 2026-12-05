@@ -50,7 +50,23 @@ class Syncer(Protocol):
 ```
 
 `--dry-run` runs `plan()` only and prints it. `plan()` only calls JMAP
-`/get`, `/query` and `/changes` methods, which do not modify anything.
+`/get`, `/query` and `/changes` methods, which do not modify anything. A dry
+run takes no lock, opens an existing `state.db` read-only and immutable (an
+in-memory database when there is none), does not record a run and writes no
+file in the destination.
+
+`SyncContext` is built per (account, data type). Run statistics are keyed
+`"<accountId>/<dataType>"`. An account is synced for a type only if its own
+`accountCapabilities` contains the syncer's capability URN (the session-level
+map is not enough: it applies to every account).
+
+jmaplib facts the engine relies on: `client.call(name, args, account_id=...)`
+returns the typed response (`GetResponse.items/.state/.not_found`,
+`QueryResponse.ids/.total`) and raises `MethodError` (a `JMAPError`) for a
+method-level error; `client.download(blob_id, account_id=...)` returns bytes
+and raises `RequestError`/`TransportError` (also `JMAPError`) and retries
+transient failures itself; `Email/get` with more ids than `maxObjectsInGet` is
+split automatically.
 
 ## Library choices
 
@@ -217,8 +233,14 @@ addressing, upserts).
 
 Per account, per data type:
 
-1. No stored state → **full sync**: `/query` (paged) for all ids, `/get` in
-   batches, write, record the `state` returned by the first `/get`.
+1. No stored state → **full sync**: read the `state` first (`/get` with
+   `ids: []`), then `/query` (paged by `position`, `calculateTotal`) for all ids,
+   `/get` in batches, write. The captured state is stored only if the whole
+   listing was processed without item errors; otherwise the next run repeats
+   the full sync and skips items already in `items` whose file exists
+   (resumable, idempotent). Until incremental sync lands, this full sync also
+   runs when a state exists (new mail is picked up; deletions and keyword
+   changes are not).
 2. Stored state → **incremental**: `/changes(sinceState)` until
    `hasMoreChanges` is false.
    - `created` → fetch and write.
@@ -262,12 +284,12 @@ sizes), which seed the batch size and concurrency defaults.
 ## Commands
 
 ```text
-jmapvault init [--profile NAME]        # interactive or flags; stores secret; creates .jmapvault/
+jmapvault init [--profile NAME]        # prompts/flags; stores secret; makes meta
 jmapvault auth test|set [--profile]    # verify or update credentials
 jmapvault discover [--profile]
 jmapvault backup [--profile|--all-profiles] [--only TYPES] [--dry-run]
                  [--concurrency N] [--log-format text|json]
-jmapvault status [--profile]           # last runs, counts, states, tombstones, errors
+jmapvault status [--profile]           # runs, counts, states, tombstones, errors
 jmapvault verify [--profile] [--deep]  # state vs files; --deep re-hashes content
 ```
 
