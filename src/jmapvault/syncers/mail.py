@@ -64,7 +64,7 @@ class MailSyncer:
     """
 
     data_type = "mail"
-    capability = "urn:ietf:params:jmap:mail"
+    capabilities = ("urn:ietf:params:jmap:mail",)
 
     def __init__(self, page_size: int | None = None) -> None:
         self._page_size = page_size

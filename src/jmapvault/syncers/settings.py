@@ -20,13 +20,12 @@ class SettingsPlan(Plan):
 class SettingsSyncer:
     """Identities, vacation response and quotas: small, so fetched in full every run.
 
-    The engine gates a syncer on a single capability, so this one is gated on
-    ``submission`` (identities). Vacation response and quota are fetched too when
-    the account advertises them; an account with only those two is not synced.
+    Runs for an account advertising any of submission, vacationresponse or quota, and
+    fetches each part only when its own capability is advertised.
     """
 
     data_type = "settings"
-    capability = SUBMISSION
+    capabilities = (SUBMISSION, VACATION, QUOTA)
 
     async def plan(self, ctx: SyncContext) -> SettingsPlan:
         plan = SettingsPlan(count=0, summary="")

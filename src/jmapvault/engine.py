@@ -106,8 +106,12 @@ class SyncContext:
 
 
 class Syncer(Protocol):
+    """A syncer runs for an account that advertises any of ``capabilities``."""
+
     data_type: str
-    capability: str
+
+    @property
+    def capabilities(self) -> tuple[str, ...]: ...
 
     async def plan(self, ctx: SyncContext) -> Plan: ...
 
@@ -255,7 +259,14 @@ def _accounts_for(
 ) -> list[Id]:
     if profile.accounts == "primary":
         primary = (
-            session.primary_account_for(syncer.capability)
+            next(
+                (
+                    found
+                    for urn in syncer.capabilities
+                    if (found := session.primary_account_for(urn))
+                ),
+                None,
+            )
             or session.primary_account_for(CORE_URN)
             or session.implied_account()
         )
@@ -263,5 +274,7 @@ def _accounts_for(
     return [
         account_id
         for account_id in chosen
-        if syncer.capability in session.accounts[account_id].account_capabilities
+        if any(
+            urn in session.accounts[account_id].account_capabilities for urn in syncer.capabilities
+        )
     ]

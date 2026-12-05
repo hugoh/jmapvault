@@ -27,7 +27,7 @@ class SieveSyncer:
     """
 
     data_type = "sieve"
-    capability = "urn:ietf:params:jmap:sieve"
+    capabilities = ("urn:ietf:params:jmap:sieve",)
 
     async def plan(self, ctx: SyncContext) -> SievePlan:
         response = await ctx.client.call(

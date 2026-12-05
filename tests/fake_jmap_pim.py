@@ -4,7 +4,9 @@ Account ``A1`` advertises every capability below; ``A2`` stays mail-only. Remove
 entry from ``server.accounts["A1"].capabilities`` to simulate a server without it.
 Address books, cards and Sieve scripts share the account's version counter and
 change log with mail, so ``expire_changes_before`` forces ``cannotCalculateChanges``
-for ``ContactCard`` and ``AddressBook`` too.
+for ``ContactCard`` and ``AddressBook`` too; calendars and events (the experimental
+calendars capability, advertised for ``A1``) do the same for ``CalendarEvent`` and
+``Calendar``.
 """
 
 import re
@@ -18,9 +20,10 @@ SIEVE = "urn:ietf:params:jmap:sieve"
 SUBMISSION = "urn:ietf:params:jmap:submission"
 VACATION = "urn:ietf:params:jmap:vacationresponse"
 QUOTA = "urn:ietf:params:jmap:quota"
-PIM_CAPABILITIES = (CONTACTS, SIEVE, SUBMISSION, VACATION, QUOTA)
+CALENDARS = "urn:ietf:params:jmap:calendars"
+PIM_CAPABILITIES = (CONTACTS, SIEVE, SUBMISSION, VACATION, QUOTA, CALENDARS)
 
-STATE_PREFIXES = {"ContactCard": "cs", "AddressBook": "as"}
+STATE_PREFIXES = {"ContactCard": "cs", "AddressBook": "as", "CalendarEvent": "ce", "Calendar": "cl"}
 
 
 class FakePimServer(FakeJMAPServer):
@@ -29,6 +32,8 @@ class FakePimServer(FakeJMAPServer):
         self.accounts["A1"].capabilities.update({urn: {} for urn in PIM_CAPABILITIES})
         self.address_books: dict[str, list[dict[str, Any]]] = {"A1": []}
         self.cards: dict[str, dict[str, dict[str, Any]]] = {"A1": {}}
+        self.calendars: dict[str, list[dict[str, Any]]] = {"A1": []}
+        self.events: dict[str, dict[str, dict[str, Any]]] = {"A1": {}}
         self.sieve_scripts: dict[str, dict[str, dict[str, Any]]] = {"A1": {}}
         self.sieve_blobs: dict[str, bytes] = {}
         self.identities: dict[str, list[dict[str, Any]]] = {"A1": []}
@@ -43,6 +48,11 @@ class FakePimServer(FakeJMAPServer):
             "ContactCard/get": self._card_get,
             "ContactCard/query": self._card_query,
             "ContactCard/changes": self._pim_changes("ContactCard"),
+            "Calendar/get": self._calendar_get,
+            "Calendar/changes": self._pim_changes("Calendar"),
+            "CalendarEvent/get": self._event_get,
+            "CalendarEvent/query": self._event_query,
+            "CalendarEvent/changes": self._pim_changes("CalendarEvent"),
             "SieveScript/get": self._sieve_get,
             "Identity/get": self._identity_get,
             "VacationResponse/get": self._vacation_get,
@@ -95,6 +105,51 @@ class FakePimServer(FakeJMAPServer):
     def destroy_contact(self, account_id: str, card_id: str) -> None:
         del self.cards[account_id][card_id]
         self.accounts[account_id].record("ContactCard", "destroyed", card_id)
+
+    @staticmethod
+    def event_state(account: FakeAccount) -> str:
+        return f"ce{account.version}"
+
+    @staticmethod
+    def calendar_state(account: FakeAccount) -> str:
+        return f"cl{account.version}"
+
+    def add_calendar(self, account_id: str, calendar_id: str, name: str) -> None:
+        self.calendars[account_id].append(
+            {"id": calendar_id, "name": name, "isDefault": not self.calendars[account_id]}
+        )
+        self.accounts[account_id].record("Calendar", "created", calendar_id)
+
+    def add_event(
+        self,
+        account_id: str,
+        title: str,
+        *,
+        calendars: list[str] | None = None,
+        **fields: Any,
+    ) -> str:
+        event_id = f"v{self._next()}"
+        self.events[account_id][event_id] = {
+            "id": event_id,
+            "@type": "Event",
+            "uid": f"uid-{event_id}",
+            "calendarIds": dict.fromkeys(calendars or ["cal1"], True),
+            "title": title,
+            "start": "2026-03-01T10:00:00",
+            "duration": "PT1H",
+            "timeZone": "Europe/Paris",
+            **fields,
+        }
+        self.accounts[account_id].record("CalendarEvent", "created", event_id)
+        return event_id
+
+    def update_event(self, account_id: str, event_id: str, **fields: Any) -> None:
+        self.events[account_id][event_id].update(fields)
+        self.accounts[account_id].record("CalendarEvent", "updated", event_id)
+
+    def destroy_event(self, account_id: str, event_id: str) -> None:
+        del self.events[account_id][event_id]
+        self.accounts[account_id].record("CalendarEvent", "destroyed", event_id)
 
     def add_sieve_script(
         self, account_id: str, script_id: str, name: str, content: bytes, *, active: bool = False
@@ -178,6 +233,36 @@ class FakePimServer(FakeJMAPServer):
         limit = min(arguments.get("limit") or self.max_objects_in_get, self.max_objects_in_get)
         result: dict[str, Any] = {
             "queryState": f"q-{self.contact_state(account)}",
+            "canCalculateChanges": False,
+            "position": position,
+            "ids": ordered[position : position + limit],
+        }
+        if arguments.get("calculateTotal"):
+            result["total"] = len(ordered)
+        return result
+
+    def _calendar_get(self, account: FakeAccount, arguments: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "state": self.calendar_state(account),
+            "list": self.calendars[account.id],
+            "notFound": [],
+        }
+
+    def _event_get(self, account: FakeAccount, arguments: dict[str, Any]) -> dict[str, Any]:
+        events = self.events[account.id]
+        wanted = list(events) if arguments["ids"] is None else arguments["ids"]
+        return {
+            "state": self.event_state(account),
+            "list": [events[event_id] for event_id in wanted if event_id in events],
+            "notFound": [event_id for event_id in wanted if event_id not in events],
+        }
+
+    def _event_query(self, account: FakeAccount, arguments: dict[str, Any]) -> dict[str, Any]:
+        ordered = sorted(self.events[account.id], key=lambda event_id: int(event_id[1:]))
+        position = arguments.get("position", 0)
+        limit = min(arguments.get("limit") or self.max_objects_in_get, self.max_objects_in_get)
+        result: dict[str, Any] = {
+            "queryState": f"q-{self.event_state(account)}",
             "canCalculateChanges": False,
             "position": position,
             "ids": ordered[position : position + limit],

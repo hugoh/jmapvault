@@ -16,8 +16,14 @@ def session_url_for(server: str) -> str:
 
 async def connect(profile: ProfileConfig, auth: httpx.Auth) -> AsyncJMAPClient:
     policy = build_retry_policy(profile.retries)
+    experimental = "calendars" in profile.types
     if profile.server:
         return await AsyncJMAPClient.connect(
-            session_url_for(profile.server), auth=auth, retry_policy=policy
+            session_url_for(profile.server),
+            auth=auth,
+            retry_policy=policy,
+            experimental=experimental,
         )
-    return await AsyncJMAPClient.discover(profile.user, auth=auth, retry_policy=policy)
+    return await AsyncJMAPClient.discover(
+        profile.user, auth=auth, retry_policy=policy, experimental=experimental
+    )

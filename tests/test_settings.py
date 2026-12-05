@@ -106,9 +106,49 @@ async def test_dry_run_writes_nothing(pim, destination):
     assert not destination.exists() or snapshot(destination) == {}
 
 
-async def test_skipped_when_submission_not_advertised(pim, destination):
+async def test_identities_not_fetched_when_submission_not_advertised(pim, destination):
     seed(pim)
     del pim.accounts["A1"].capabilities[SUBMISSION]
+
+    report = await backup(profile_for(destination))
+
+    assert report.stats["A1/settings"].new == 2
+    assert not (destination / "A1/settings/identities.json").exists()
+    assert "Identity/get" not in pim.methods_called()
+
+
+async def test_account_with_only_vacation_is_synced(pim, destination):
+    seed(pim)
+    del pim.accounts["A1"].capabilities[SUBMISSION]
+    del pim.accounts["A1"].capabilities[QUOTA]
+
+    report = await backup(profile_for(destination))
+
+    assert report.exit_code == 0
+    assert report.stats["A1/settings"].new == 1
+    assert read(destination, "vacation")["subject"] == "Away"
+    assert not (destination / "A1/settings/identities.json").exists()
+    assert not (destination / "A1/settings/quota.json").exists()
+    methods = pim.methods_called()
+    assert "Identity/get" not in methods
+    assert "Quota/get" not in methods
+
+
+async def test_account_with_only_quota_is_synced(pim, destination):
+    seed(pim)
+    del pim.accounts["A1"].capabilities[SUBMISSION]
+    del pim.accounts["A1"].capabilities[VACATION]
+
+    report = await backup(profile_for(destination))
+
+    assert report.stats["A1/settings"].new == 1
+    assert read(destination, "quota")[0]["hardLimit"] == 100
+
+
+async def test_skipped_when_no_settings_capability_is_advertised(pim, destination):
+    seed(pim)
+    for urn in (SUBMISSION, VACATION, QUOTA):
+        del pim.accounts["A1"].capabilities[urn]
 
     report = await backup(profile_for(destination))
 

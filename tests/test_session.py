@@ -4,6 +4,7 @@ import respx
 
 from jmapvault.config import ProfileConfig
 from jmapvault.session import connect, session_url_for
+from tests.fake_jmap import BASE
 from tests.test_cli import SESSION
 
 pytestmark = pytest.mark.anyio
@@ -35,4 +36,26 @@ async def test_connect_discovers_server_from_user_when_server_is_omitted():
 
     assert route.called
     assert client.session.username == "alice@example.com"
+    await client.aclose()
+
+
+@pytest.mark.parametrize(
+    ("types", "experimental"),
+    [(["mail", "contacts"], False), (["mail", "calendars"], True), (["calendars"], True)],
+)
+async def test_connect_is_experimental_only_when_calendars_are_backed_up(
+    server, destination, types, experimental
+):
+    profile = ProfileConfig.model_validate(
+        {
+            "server": BASE,
+            "user": "alice@example.com",
+            "destination": str(destination),
+            "types": types,
+        }
+    )
+
+    client = await connect(profile, httpx.BasicAuth("alice@example.com", "pw"))
+
+    assert client.experimental is experimental
     await client.aclose()
