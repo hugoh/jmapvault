@@ -1,0 +1,176 @@
+import logging
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Annotated
+
+import anyio
+import typer
+from jmap import JMAPError
+from rich.logging import RichHandler
+
+from jmapvault.config import (
+    AuthMethod,
+    Config,
+    ProfileConfig,
+    default_config_path,
+    load_config,
+    parse_config,
+    save_config,
+    select_profile,
+)
+from jmapvault.credentials import build_auth, store_secret
+from jmapvault.errors import JmapvaultError
+from jmapvault.exit_codes import ExitCode
+from jmapvault.meta import ensure_meta
+from jmapvault.session import connect
+
+DEFAULT_PROFILE_NAME = "default"
+
+app = typer.Typer(help="Back up a JMAP account.", no_args_is_help=True)
+auth_app = typer.Typer(help="Check or update credentials.", no_args_is_help=True)
+app.add_typer(auth_app, name="auth")
+
+
+@dataclass
+class Options:
+    config_path: Path
+    profile_name: str | None
+
+
+def _options(ctx: typer.Context) -> Options:
+    return ctx.obj
+
+
+@app.callback()
+def main(
+    ctx: typer.Context,
+    config: Annotated[
+        Path | None,
+        typer.Option("--config", help="Config file (env: JMAPVAULT_CONFIG)."),
+    ] = None,
+    profile: Annotated[str | None, typer.Option("--profile", help="Profile name.")] = None,
+    verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Debug logging.")] = False,
+) -> None:
+    logging.basicConfig(
+        level=logging.DEBUG if verbose else logging.WARNING,
+        format="%(message)s",
+        handlers=[RichHandler(show_path=False)],
+    )
+    ctx.obj = Options(config or default_config_path(), profile)
+
+
+def _fail(message: str) -> typer.Exit:
+    typer.echo(f"error: {message}", err=True)
+    return typer.Exit(ExitCode.FATAL)
+
+
+def _stub(name: str) -> None:
+    raise _fail(f"{name} is not implemented yet")
+
+
+@app.command()
+def discover() -> None:
+    """Report server capabilities and what can be backed up."""
+    _stub("discover")
+
+
+@app.command()
+def backup() -> None:
+    """Run a backup."""
+    _stub("backup")
+
+
+@app.command()
+def status() -> None:
+    """Show the state of the backup."""
+    _stub("status")
+
+
+@app.command()
+def verify() -> None:
+    """Check the backup against its state."""
+    _stub("verify")
+
+
+@app.command()
+def init(
+    ctx: typer.Context,
+    server: Annotated[str | None, typer.Option(help="JMAP server URL.")] = None,
+    user: Annotated[str | None, typer.Option(help="Account login (email address).")] = None,
+    auth: Annotated[AuthMethod | None, typer.Option(help="Authentication method.")] = None,
+    destination: Annotated[Path | None, typer.Option(help="Backup directory.")] = None,
+    password_command: Annotated[
+        str | None, typer.Option(help="Command that prints the password.")
+    ] = None,
+    store_in_keyring: Annotated[
+        bool,
+        typer.Option("--store-in-keyring", help="Prompt for the secret and store it."),
+    ] = False,
+) -> None:
+    """Create or update a profile and prepare its backup directory."""
+    options = _options(ctx)
+    name = options.profile_name or DEFAULT_PROFILE_NAME
+    try:
+        config = _existing_config(options.config_path)
+        changes = {
+            "server": server,
+            "user": user,
+            "auth": auth,
+            "destination": str(destination) if destination else None,
+            "password_command": password_command,
+            "credential": "keyring" if store_in_keyring else None,
+        }
+        profile = _merged_profile(config, name, changes, options.config_path)
+        ensure_meta(profile.destination, server=profile.server, user=profile.user)
+        if store_in_keyring:
+            secret = typer.prompt("Secret", hide_input=True, confirmation_prompt=True)
+            store_secret(profile, secret)
+        config.profiles[name] = profile
+        save_config(config, options.config_path)
+    except JmapvaultError as error:
+        raise _fail(str(error)) from error
+    typer.echo(f"Profile {name!r} saved to {options.config_path}")
+
+
+def _existing_config(path: Path) -> Config:
+    return load_config(path) if path.exists() else Config()
+
+
+def _merged_profile(
+    config: Config, name: str, changes: Mapping[str, object], source: Path
+) -> ProfileConfig:
+    existing = config.profiles.get(name)
+    values = existing.model_dump(mode="json", exclude_unset=True) if existing else {}
+    values.update({key: value for key, value in changes.items() if value is not None})
+    for required in ("user", "destination"):
+        if required not in values:
+            values[required] = typer.prompt(required.capitalize())
+    parsed = parse_config({"profiles": {name: values}}, source)
+    return parsed.profiles[name]
+
+
+@auth_app.command("test")
+def auth_test(ctx: typer.Context) -> None:
+    """Connect to the server and show the session."""
+    options = _options(ctx)
+    try:
+        config = load_config(options.config_path)
+        _, profile = select_profile(config, options.profile_name)
+        auth = build_auth(profile)
+        anyio.run(_print_session, profile, auth)
+    except JmapvaultError as error:
+        raise _fail(str(error)) from error
+    except (JMAPError, ValueError) as error:
+        raise _fail(f"connection failed: {error}") from error
+
+
+async def _print_session(profile: ProfileConfig, auth) -> None:
+    client = await connect(profile, auth)
+    async with client:
+        session = client.session
+        typer.echo(f"Authenticated as {session.username}")
+        for account in session.accounts.values():
+            kind = "personal" if account.is_personal else "shared"
+            access = "read-only" if account.is_read_only else "read-write"
+            typer.echo(f"  {account.id}  {account.name}  ({kind}, {access})")

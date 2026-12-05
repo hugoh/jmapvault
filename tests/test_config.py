@@ -1,0 +1,156 @@
+from pathlib import Path
+
+import pytest
+
+from jmapvault.config import (
+    Config,
+    default_config_path,
+    load_config,
+    select_profile,
+)
+from jmapvault.errors import ConfigError
+
+MINIMAL = """
+[profiles.personal]
+user = "alice@example.com"
+destination = "/srv/backup/alice"
+"""
+
+
+def write(tmp_path: Path, text: str) -> Path:
+    path = tmp_path / "config.toml"
+    path.write_text(text)
+    return path
+
+
+def test_minimal_profile_gets_design_defaults(tmp_path):
+    profile = load_config(write(tmp_path, MINIMAL)).profiles["personal"]
+
+    assert profile.server is None
+    assert profile.auth == "basic"
+    assert profile.password_command is None
+    assert profile.destination == Path("/srv/backup/alice")
+    assert profile.types == ["mail", "contacts", "calendars", "sieve", "settings"]
+    assert profile.accounts == "primary"
+    assert profile.allow_delete is False
+    assert profile.delete_grace_days == 30
+    assert profile.concurrency == 8
+    assert profile.mail.compress == "none"
+    assert profile.mail.exports == []
+    assert profile.contacts.exports == ["vcard"]
+    assert profile.calendars.exports == ["ics"]
+
+
+def test_full_profile_is_parsed(tmp_path):
+    text = """
+[profiles.work]
+server = "https://mail.example.com"
+user = "bob@example.com"
+auth = "bearer"
+credential = "keyring"
+destination = "/data/work"
+types = ["mail"]
+accounts = ["a1", "a2"]
+allow_delete = true
+delete_grace_days = 7
+concurrency = 2
+
+[profiles.work.mail]
+compress = "zstd"
+exports = ["maildir"]
+"""
+    profile = load_config(write(tmp_path, text)).profiles["work"]
+
+    assert profile.auth == "bearer"
+    assert profile.credential == "keyring"
+    assert profile.types == ["mail"]
+    assert profile.accounts == ["a1", "a2"]
+    assert profile.allow_delete is True
+    assert profile.mail.compress == "zstd"
+    assert profile.mail.exports == ["maildir"]
+
+
+@pytest.mark.parametrize(
+    ("snippet", "expected"),
+    [
+        ('auth = "kerberos"', "auth"),
+        ("concurrency = 0", "concurrency"),
+        ('types = ["mail", "fax"]', "types"),
+        ("surprise = 1", "surprise"),
+    ],
+)
+def test_validation_errors_name_the_profile_and_field(tmp_path, snippet, expected):
+    text = MINIMAL + snippet + "\n"
+
+    with pytest.raises(ConfigError) as error:
+        load_config(write(tmp_path, text))
+
+    assert "personal" in str(error.value)
+    assert expected in str(error.value)
+
+
+def test_missing_required_field_is_reported(tmp_path):
+    with pytest.raises(ConfigError, match="destination"):
+        load_config(write(tmp_path, '[profiles.p]\nuser = "a@b.c"\n'))
+
+
+def test_invalid_toml_is_a_config_error(tmp_path):
+    with pytest.raises(ConfigError, match="not valid TOML"):
+        load_config(write(tmp_path, "[profiles"))
+
+
+def test_missing_file_suggests_init(tmp_path):
+    with pytest.raises(ConfigError, match="init"):
+        load_config(tmp_path / "nope.toml")
+
+
+def test_default_path_honours_env_var(monkeypatch, tmp_path):
+    monkeypatch.setenv("JMAPVAULT_CONFIG", str(tmp_path / "custom.toml"))
+
+    assert default_config_path() == tmp_path / "custom.toml"
+
+
+def test_default_path_without_env_var_ends_with_app_file():
+    assert default_config_path().parts[-2:] == ("jmapvault", "config.toml")
+
+
+def two_profiles(tmp_path) -> Config:
+    return load_config(
+        write(
+            tmp_path,
+            MINIMAL + '\n[profiles.other]\nuser = "c@d.e"\ndestination = "/x"\n',
+        )
+    )
+
+
+def test_single_profile_is_selected_by_default(tmp_path):
+    config = load_config(write(tmp_path, MINIMAL))
+
+    name, profile = select_profile(config, None)
+
+    assert name == "personal"
+    assert profile.user == "alice@example.com"
+
+
+def test_several_profiles_require_a_choice(tmp_path):
+    with pytest.raises(ConfigError, match="--profile") as error:
+        select_profile(two_profiles(tmp_path), None)
+
+    assert "personal" in str(error.value)
+    assert "other" in str(error.value)
+
+
+def test_named_profile_is_selected(tmp_path):
+    name, profile = select_profile(two_profiles(tmp_path), "other")
+
+    assert (name, profile.user) == ("other", "c@d.e")
+
+
+def test_unknown_profile_is_an_error(tmp_path):
+    with pytest.raises(ConfigError, match="nope"):
+        select_profile(two_profiles(tmp_path), "nope")
+
+
+def test_empty_config_has_no_profile_to_select():
+    with pytest.raises(ConfigError, match="no profiles"):
+        select_profile(Config(), None)

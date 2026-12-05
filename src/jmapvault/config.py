@@ -1,0 +1,120 @@
+import os
+import tomllib
+from pathlib import Path
+from typing import Annotated, Literal
+
+import platformdirs
+import tomli_w
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from jmapvault.errors import ConfigError
+
+CONFIG_ENV_VAR = "JMAPVAULT_CONFIG"
+APP_NAME = "jmapvault"
+
+DataType = Literal["mail", "contacts", "calendars", "sieve", "settings"]
+AuthMethod = Literal["basic", "bearer", "oauth2"]
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class MailConfig(_Strict):
+    compress: Literal["none", "zstd"] = "none"
+    exports: list[Literal["maildir"]] = []
+
+
+class ContactsConfig(_Strict):
+    exports: list[Literal["vcard"]] = ["vcard"]
+
+
+class CalendarsConfig(_Strict):
+    exports: list[Literal["ics"]] = ["ics"]
+
+
+class ProfileConfig(_Strict):
+    server: str | None = None
+    user: str
+    auth: AuthMethod = "basic"
+    password_command: str | None = None
+    credential: Literal["keyring"] | None = None
+    destination: Path
+    types: list[DataType] = ["mail", "contacts", "calendars", "sieve", "settings"]
+    accounts: Literal["primary", "all"] | list[str] = "primary"
+    allow_delete: bool = False
+    delete_grace_days: Annotated[int, Field(ge=0)] = 30
+    concurrency: Annotated[int, Field(ge=1)] = 8
+    mail: MailConfig = MailConfig()
+    contacts: ContactsConfig = ContactsConfig()
+    calendars: CalendarsConfig = CalendarsConfig()
+
+
+class Config(_Strict):
+    profiles: dict[str, ProfileConfig] = {}
+
+
+def default_config_path() -> Path:
+    override = os.environ.get(CONFIG_ENV_VAR)
+    if override:
+        return Path(override)
+    return Path(platformdirs.user_config_dir(APP_NAME)) / "config.toml"
+
+
+def parse_config(data: dict, source: Path) -> Config:
+    try:
+        return Config.model_validate(data)
+    except ValidationError as error:
+        raise ConfigError(_describe(error, source)) from error
+
+
+def load_config(path: Path) -> Config:
+    try:
+        text = path.read_text()
+    except FileNotFoundError:
+        raise ConfigError(
+            f"config file {path} not found; run `jmapvault init` to create it"
+        ) from None
+    except OSError as error:
+        raise ConfigError(f"cannot read config file {path}: {error}") from error
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as error:
+        raise ConfigError(f"config file {path} is not valid TOML: {error}") from error
+    return parse_config(data, path)
+
+
+def select_profile(config: Config, name: str | None) -> tuple[str, ProfileConfig]:
+    if name is not None:
+        if name not in config.profiles:
+            raise ConfigError(f"profile {name!r} not found; available: {_names(config) or 'none'}")
+        return name, config.profiles[name]
+    if not config.profiles:
+        raise ConfigError("no profiles configured; run `jmapvault init`")
+    if len(config.profiles) > 1:
+        raise ConfigError(
+            f"several profiles configured ({_names(config)}); choose one with --profile"
+        )
+    return next(iter(config.profiles.items()))
+
+
+def _names(config: Config) -> str:
+    return ", ".join(sorted(config.profiles))
+
+
+def _describe(error: ValidationError, source: Path) -> str:
+    lines = [f"invalid config in {source}:"]
+    for problem in error.errors():
+        location = ".".join(str(part) for part in problem["loc"])
+        lines.append(f"  {location}: {problem['msg']}")
+    return "\n".join(lines)
+
+
+def save_config(config: Config, path: Path) -> None:
+    profiles = {
+        name: profile.model_dump(mode="json", exclude_unset=True)
+        for name, profile in config.profiles.items()
+    }
+    data = {"profiles": profiles}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(tomli_w.dumps(data))

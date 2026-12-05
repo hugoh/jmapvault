@@ -1,0 +1,253 @@
+import tomllib
+
+import httpx
+import pytest
+import respx
+from typer.testing import CliRunner
+
+from jmapvault.cli import app
+from jmapvault.exit_codes import ExitCode
+
+runner = CliRunner()
+
+SESSION = {
+    "capabilities": {"urn:ietf:params:jmap:core": {}, "urn:ietf:params:jmap:mail": {}},
+    "accounts": {
+        "A1": {
+            "name": "alice@example.com",
+            "isPersonal": True,
+            "isReadOnly": False,
+            "accountCapabilities": {"urn:ietf:params:jmap:mail": {}},
+        },
+        "A2": {
+            "name": "shared@example.com",
+            "isPersonal": False,
+            "isReadOnly": True,
+            "accountCapabilities": {"urn:ietf:params:jmap:mail": {}},
+        },
+    },
+    "primaryAccounts": {"urn:ietf:params:jmap:mail": "A1"},
+    "username": "alice@example.com",
+    "apiUrl": "https://mail.example.com/jmap/api",
+    "downloadUrl": "https://mail.example.com/jmap/download/{accountId}/{blobId}/{name}",
+    "uploadUrl": "https://mail.example.com/jmap/upload/{accountId}",
+    "eventSourceUrl": "https://mail.example.com/jmap/events",
+    "state": "s1",
+}
+
+
+def invoke(config_path, *args, **kwargs):
+    return runner.invoke(app, ["--config", str(config_path), *args], **kwargs)
+
+
+@pytest.fixture
+def config_path(tmp_path):
+    return tmp_path / "cfg" / "config.toml"
+
+
+@pytest.fixture
+def destination(tmp_path):
+    return tmp_path / "backup"
+
+
+def init_args(destination, *extra):
+    return [
+        "init",
+        "--server",
+        "https://mail.example.com",
+        "--user",
+        "alice@example.com",
+        "--destination",
+        str(destination),
+        *extra,
+    ]
+
+
+def test_init_writes_config_and_meta(config_path, destination):
+    result = invoke(config_path, "--profile", "personal", *init_args(destination))
+
+    assert result.exit_code == ExitCode.OK, result.output
+    profile = tomllib.loads(config_path.read_text())["profiles"]["personal"]
+    assert profile["user"] == "alice@example.com"
+    assert profile["server"] == "https://mail.example.com"
+    assert profile["destination"] == str(destination)
+    meta = tomllib.loads((destination / ".jmapvault" / "meta.toml").read_text())
+    assert meta["user"] == "alice@example.com"
+    assert meta["format_version"] == 1
+
+
+def test_init_uses_config_env_var(monkeypatch, config_path, destination):
+    monkeypatch.setenv("JMAPVAULT_CONFIG", str(config_path))
+
+    result = runner.invoke(app, ["--profile", "p", *init_args(destination)])
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert config_path.exists()
+
+
+def test_init_updates_an_existing_profile_and_keeps_other_fields(config_path, destination):
+    invoke(
+        config_path,
+        "--profile",
+        "p",
+        *init_args(destination, "--password-command", "echo one"),
+    )
+
+    result = invoke(config_path, "--profile", "p", "init", "--password-command", "echo two")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    profile = tomllib.loads(config_path.read_text())["profiles"]["p"]
+    assert profile["password_command"] == "echo two"
+    assert profile["user"] == "alice@example.com"
+
+
+def test_init_keeps_other_profiles(config_path, tmp_path, destination):
+    invoke(config_path, "--profile", "a", *init_args(destination))
+    other = tmp_path / "other"
+
+    invoke(
+        config_path,
+        "--profile",
+        "b",
+        "init",
+        "--user",
+        "bob@example.com",
+        "--destination",
+        str(other),
+    )
+
+    assert set(tomllib.loads(config_path.read_text())["profiles"]) == {"a", "b"}
+
+
+def test_init_stores_secret_in_keyring(config_path, destination, fake_keyring):
+    result = invoke(
+        config_path,
+        "--profile",
+        "p",
+        *init_args(destination, "--store-in-keyring"),
+        input="s3cret\ns3cret\n",
+    )
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert fake_keyring.get_password("jmapvault", "alice@example.com") == "s3cret"
+    assert "s3cret" not in result.output
+    assert "s3cret" not in config_path.read_text()
+    profile = tomllib.loads(config_path.read_text())["profiles"]["p"]
+    assert profile["credential"] == "keyring"
+
+
+def test_init_refuses_meta_of_a_different_user(config_path, destination):
+    invoke(config_path, "--profile", "p", *init_args(destination))
+    other_config = config_path.parent / "other.toml"
+
+    result = invoke(
+        other_config,
+        "--profile",
+        "q",
+        "init",
+        "--server",
+        "https://mail.example.com",
+        "--user",
+        "mallory@example.com",
+        "--destination",
+        str(destination),
+    )
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "different" in result.output
+    assert not other_config.exists()
+
+
+def test_init_rejects_invalid_values(config_path, destination):
+    result = invoke(config_path, "--profile", "p", *init_args(destination, "--auth", "kerberos"))
+
+    assert result.exit_code != ExitCode.OK
+
+
+@respx.mock
+def test_auth_test_prints_username_and_accounts(config_path, destination, monkeypatch):
+    invoke(config_path, "--profile", "p", *init_args(destination))
+    monkeypatch.setenv("JMAPVAULT_PASSWORD", "pw")
+    route = respx.get("https://mail.example.com/.well-known/jmap").mock(
+        return_value=httpx.Response(200, json=SESSION)
+    )
+
+    result = invoke(config_path, "auth", "test")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert "alice@example.com" in result.output
+    assert "A1" in result.output
+    assert "A2" in result.output
+    assert "shared@example.com" in result.output
+    assert route.calls.last.request.headers["Authorization"].startswith("Basic ")
+    assert "pw" not in result.output
+
+
+@respx.mock
+def test_auth_test_with_bad_credentials_exits_2(config_path, destination, monkeypatch):
+    invoke(config_path, "--profile", "p", *init_args(destination))
+    monkeypatch.setenv("JMAPVAULT_PASSWORD", "wrong")
+    respx.get("https://mail.example.com/.well-known/jmap").mock(
+        return_value=httpx.Response(401, headers={"WWW-Authenticate": 'Basic realm="x"'})
+    )
+
+    result = invoke(config_path, "auth", "test")
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "wrong" not in result.output
+
+
+@respx.mock
+def test_auth_test_connection_failure_exits_2(config_path, destination, monkeypatch):
+    invoke(config_path, "--profile", "p", *init_args(destination))
+    monkeypatch.setenv("JMAPVAULT_PASSWORD", "pw")
+    respx.get("https://mail.example.com/.well-known/jmap").mock(
+        side_effect=httpx.ConnectError("boom")
+    )
+
+    result = invoke(config_path, "auth", "test")
+
+    assert result.exit_code == ExitCode.FATAL
+
+
+def test_auth_test_without_credentials_exits_2(config_path, destination):
+    invoke(config_path, "--profile", "p", *init_args(destination))
+
+    result = invoke(config_path, "auth", "test")
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "JMAPVAULT_PASSWORD" in result.output
+
+
+def test_auth_test_without_config_exits_2(config_path):
+    result = invoke(config_path, "auth", "test")
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "init" in result.output
+
+
+def test_auth_test_with_ambiguous_profiles_exits_2(config_path, tmp_path, destination):
+    invoke(config_path, "--profile", "a", *init_args(destination))
+    invoke(
+        config_path,
+        "--profile",
+        "b",
+        "init",
+        "--user",
+        "b@example.com",
+        "--destination",
+        str(tmp_path / "b"),
+    )
+
+    result = invoke(config_path, "auth", "test")
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "--profile" in result.output
+
+
+@pytest.mark.parametrize("command", ["discover", "backup", "status", "verify"])
+def test_unimplemented_commands_exit_2(config_path, command):
+    result = invoke(config_path, command)
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "not implemented yet" in result.output
