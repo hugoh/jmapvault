@@ -29,7 +29,7 @@ Command: `jmapvault` (short alias `jvault`). License: AGPL-3.0 (inherited from
 
 ```text
 cli (Typer)
- └── commands: init, discover, backup, status, verify
+ └── commands: init, discover, backup, status, verify, export
       ├── config      pydantic-settings + TOML, credential resolution
       ├── session     jmaplib AsyncJMAPClient, capability discovery
       ├── engine      orchestrates per-type syncers, concurrency, errors
@@ -114,7 +114,7 @@ max_wait_seconds = 60.0                   # longest single wait, incl. Retry-Aft
 
 [profiles.personal.mail]
 compress = "none"                         # none | zstd
-exports = []                              # maildir/mbox: planned
+exports = []                              # must stay empty; see `export mail`
 
 [profiles.personal.contacts]
 exports = ["vcard"]
@@ -198,7 +198,8 @@ encoded form. Mail object paths use lowercase SHA-256 hex and are unaffected.
   at the end of each run, so the backup is usable without our tool.
 - Optional per-file zstd. Leave off when the directory is backed up by
   restic/borg (they compress, and uncompressed files dedup better).
-- A Maildir/mbox export can be generated from the store later.
+- Maildir/mbox are generated from the store on demand by the `export mail`
+  command (see *Commands*), never as part of a run.
 
 ### Contacts and calendars
 
@@ -413,6 +414,10 @@ jmapvault backup [--only TYPES] [--dry-run] [--concurrency N]
                  [--progress auto|rich|log|none] [--all-profiles]
 jmapvault status
 jmapvault verify [--deep] [--json]     # state vs files; --deep re-hashes
+jmapvault export mail --format maildir|mbox --output DIR [--account ID]
+                 [--mailbox NAME_OR_ID ...] [--include-deleted] [--force]
+jmapvault export contacts [--format vcf] --output DIR [--account ID] [--force]
+jmapvault export calendars [--format ics] --output DIR [--account ID] [--force]
 ```
 
 - Global options go before the subcommand. `--profile` selects the profile
@@ -425,8 +430,38 @@ jmapvault verify [--deep] [--json]     # state vs files; --deep re-hashes
   A fatal error in one profile does not stop the others. The exit code is
   the highest of the per-profile codes. It cannot be combined with
   `--profile`.
-- Planned, rejected by config validation for now: `auth = "oauth2"` and
-  Maildir/mbox export (`mail.exports`).
+- `backup --dry-run` prints its plan, one line per account and data type, on
+  stdout (a rich console); logs and progress stay on stderr.
+- `export` is an on-demand, offline conversion of what is already in the
+  backup (`jmapvault.export`): it opens `state.db` read-only like `verify`,
+  reads the stored files, never connects and needs no credentials; the
+  profile only supplies the destination. It is not a per-run export, so the
+  `mail.exports` config key stays rejected. The output directory must be
+  empty or absent (`--force` to reuse one) and outside the backup; files are
+  written atomically. With several accounts, `--account` is required.
+  - Maildir: Maildir++ layout. The mailbox with role `inbox` is the root
+    (`cur/new/tmp`); every other mailbox is `.<Parent>.<Child>` with a
+    `maildirfolder` marker. Names escape `.`, `/`, `%` and control
+    characters as `%XX`; case-insensitive duplicates get `~<mailboxId>`.
+    Messages are `<receivedAt epoch>.<sha256[:16]>.jmapvault:2,<flags>` in
+    `cur/` (flags from `$draft` D, `$flagged` F, `$answered` R, `$seen` S,
+    sorted); same-name collisions get a `_<n>` suffix. A message in several
+    mailboxes is hard-linked from its first copy, else copied; mtime is
+    `receivedAt`.
+  - mbox: mboxrd, one file per mailbox at its escaped path
+    (`Parent/Child.mbox`). The `From` line uses the first `from` address
+    (else `MAILER-DAEMON`) and `asctime` of `receivedAt` in UTC; CRLF becomes
+    LF, lines starting with any number of `>` then `From` get one more
+    `>`, a blank line ends each message. No header is added.
+  - Blobs are decompressed and checked against their sha256. A missing,
+    unreadable or corrupt blob is listed and skipped (exit 1); a fatal
+    problem (no `state.db`, unknown account or mailbox, output refused) is
+    exit 2. Tombstoned emails are skipped unless `--include-deleted`.
+  - Contacts: all live cards through `jscontact_to_vcard` into one
+    `contacts.vcf`. Calendars: one `.ics` per calendar; each event is
+    rendered with `jscalendar_to_ics`, parsed back with `icalendar`, and its
+    VEVENTs merged into one VCALENDAR with VTIMEZONEs de-duplicated by TZID.
+- Planned, rejected by config validation for now: `auth = "oauth2"`.
 
 Exit codes: `0` success, `1` completed with item errors, `2` fatal
 (config, auth, lock held, server unreachable after retries).
@@ -494,7 +529,7 @@ Exit codes: `0` success, `1` completed with item errors, `2` fatal
 8. Calendars (beta, + iCalendar export).
 9. `verify`, Stalwart integration tests, sample systemd timer and launchd
    plist.
-10. Later: Maildir/mbox export, zstd, `restore`, multi-profile runs.
+10. Maildir/mbox/vCard/iCalendar `export`; later: `restore`.
 
 ## Risks
 

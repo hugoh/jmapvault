@@ -387,7 +387,8 @@ def test_backup_dry_run_prints_the_plan_and_writes_nothing(configured, destinati
     result = invoke(configured, "backup", "--dry-run")
 
     assert result.exit_code == ExitCode.OK, result.output
-    assert "mail: 2 new" in result.output
+    assert "A1 mail: 2 new" in result.stdout
+    assert "A1 mail: 2 new" not in result.stderr
     assert sorted(p.relative_to(destination) for p in destination.rglob("*")) == before
     assert server.downloads == []
 

@@ -3,6 +3,7 @@ import sqlite3
 import sys
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, get_args
 
@@ -31,6 +32,14 @@ from jmapvault.discovery_view import render_report
 from jmapvault.engine import run_backup
 from jmapvault.errors import CredentialError, JmapvaultError
 from jmapvault.exit_codes import ExitCode
+from jmapvault.export import (
+    ExportFormat,
+    ExportResult,
+    export_calendars,
+    export_contacts,
+    export_mail,
+)
+from jmapvault.export.view import render_export_result
 from jmapvault.logging_setup import LogFormat, configure_logging
 from jmapvault.meta import ensure_meta
 from jmapvault.progress import ProgressMode, choose_reporter
@@ -47,6 +56,10 @@ DEFAULT_PROFILE_NAME = "default"
 app = typer.Typer(help="Back up a JMAP account.", no_args_is_help=True)
 auth_app = typer.Typer(help="Check or update credentials.", no_args_is_help=True)
 app.add_typer(auth_app, name="auth")
+export_app = typer.Typer(
+    help="Convert the stored backup to standard formats (offline).", no_args_is_help=True
+)
+app.add_typer(export_app, name="export")
 
 
 @dataclass
@@ -227,6 +240,108 @@ def verify(
     else:
         render_verify_report(report, Console())
     raise typer.Exit(report.exit_code)
+
+
+OutputOption = Annotated[
+    Path, typer.Option("--output", help="Directory to write to (must be empty or absent).")
+]
+AccountOption = Annotated[
+    str | None, typer.Option("--account", help="Account id (needed when several have data).")
+]
+ForceOption = Annotated[
+    bool, typer.Option("--force", help="Export into a non-empty output directory.")
+]
+
+
+class ContactsFormat(StrEnum):
+    vcf = "vcf"
+
+
+class CalendarsFormat(StrEnum):
+    ics = "ics"
+
+
+@export_app.command("mail")
+def export_mail_command(
+    ctx: typer.Context,
+    format: Annotated[
+        ExportFormat, typer.Option("--format", help="maildir (Maildir++ folders) or mbox (mboxrd).")
+    ],
+    output: OutputOption,
+    account: AccountOption = None,
+    mailbox: Annotated[
+        list[str] | None,
+        typer.Option("--mailbox", help="Mailbox name, path (A/B) or id; repeatable."),
+    ] = None,
+    include_deleted: Annotated[
+        bool, typer.Option("--include-deleted", help="Also export emails deleted on the server.")
+    ] = False,
+    force: ForceOption = False,
+) -> None:
+    """Export backed-up email to Maildir or mbox."""
+    destination = _load_profile(_options(ctx)).destination
+    _run_export(
+        lambda: export_mail(
+            destination,
+            output,
+            format,
+            account=account,
+            mailboxes=mailbox or [],
+            include_deleted=include_deleted,
+            force=force,
+        ),
+        item_noun="message",
+        container_noun="mailbox",
+    )
+
+
+@export_app.command("contacts")
+def export_contacts_command(
+    ctx: typer.Context,
+    output: OutputOption,
+    format: Annotated[ContactsFormat, typer.Option("--format", help="Output format.")] = (
+        ContactsFormat.vcf
+    ),
+    account: AccountOption = None,
+    force: ForceOption = False,
+) -> None:
+    """Export backed-up contacts to a single contacts.vcf."""
+    destination = _load_profile(_options(ctx)).destination
+    _run_export(
+        lambda: export_contacts(destination, output, account=account, force=force),
+        item_noun="contact",
+        container_noun="file",
+    )
+
+
+@export_app.command("calendars")
+def export_calendars_command(
+    ctx: typer.Context,
+    output: OutputOption,
+    format: Annotated[CalendarsFormat, typer.Option("--format", help="Output format.")] = (
+        CalendarsFormat.ics
+    ),
+    account: AccountOption = None,
+    force: ForceOption = False,
+) -> None:
+    """Export backed-up calendars to one .ics file per calendar."""
+    destination = _load_profile(_options(ctx)).destination
+    _run_export(
+        lambda: export_calendars(destination, output, account=account, force=force),
+        item_noun="event",
+        container_noun="calendar",
+    )
+
+
+def _run_export(run: Callable[[], ExportResult], *, item_noun: str, container_noun: str) -> None:
+    try:
+        result = run()
+    except (OSError, sqlite3.Error) as error:
+        raise _fail_unexpected(error) from error
+    except JmapvaultError as error:
+        raise _fail(str(error)) from error
+    render_export_result(result, Console(), item_noun=item_noun, container_noun=container_noun)
+    raise typer.Exit(result.exit_code)
 
 
 @app.command()

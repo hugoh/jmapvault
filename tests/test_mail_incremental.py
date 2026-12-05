@@ -275,7 +275,7 @@ async def test_dry_run_on_incremental_reports_counts_and_writes_nothing(server, 
 
     assert snapshot(destination) == before
     assert server.downloads == []
-    assert any("1 new, 1 updated, 1 deleted" in message for message in reporter.messages)
+    assert any("1 new, 1 updated, 1 deleted" in line for line in report.plan)
     assert report.stats["A1/mail"].new == 1
 
 
@@ -288,9 +288,9 @@ async def test_dry_run_reports_tombstones_that_would_be_purged(server, destinati
     await backup(profile_keep)
     reporter = RecordingReporter()
 
-    await backup(profile, dry_run=True, reporter=reporter)
+    report = await backup(profile, dry_run=True, reporter=reporter)
 
-    assert any("1 to purge" in message for message in reporter.messages)
+    assert any("1 to purge" in line for line in report.plan)
     assert item(destination, "e1") is not None
 
 

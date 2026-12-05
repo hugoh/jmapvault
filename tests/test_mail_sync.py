@@ -175,7 +175,7 @@ async def test_dry_run_writes_nothing_and_reports_the_plan(server, destination):
     assert report.dry_run
     assert not destination.exists()
     assert server.downloads == []
-    assert any("mail: 2 new" in message for message in reporter.messages)
+    assert any("mail: 2 new" in line for line in report.plan)
     assert report.stats["A1/mail"].new == 2
 
 
@@ -187,10 +187,10 @@ async def test_dry_run_leaves_an_existing_backup_untouched(server, destination):
     before = snapshot(destination)
     reporter = RecordingReporter()
 
-    await backup(profile, dry_run=True, reporter=reporter)
+    report = await backup(profile, dry_run=True, reporter=reporter)
 
     assert snapshot(destination) == before
-    assert any("mail: 1 new" in message for message in reporter.messages)
+    assert any("mail: 1 new" in line for line in report.plan)
     with StateDB(state_db_path(destination)) as db:
         assert len(db.recent_runs(5)) == 1
 

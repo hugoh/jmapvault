@@ -224,7 +224,7 @@ async def test_dry_run_writes_nothing(pim, destination):
     report = await backup(profile_for(destination), dry_run=True, reporter=reporter)
 
     assert report.stats["A1/calendars"].new == 2
-    assert any("A1 calendars: 2 new" in message for message in reporter.messages)
+    assert any("A1 calendars: 2 new" in line for line in report.plan)
     assert not destination.exists() or snapshot(destination) == {}
 
 

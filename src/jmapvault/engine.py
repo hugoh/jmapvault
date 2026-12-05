@@ -85,6 +85,7 @@ class SyncContext:
     profile: ProfileConfig
     reporter: Reporter
     errors: list[ErrorEntry]
+    plan_lines: list[str]
     limiter: anyio.CapacityLimiter
     dry_run: bool
     stats: TypeStats
@@ -181,6 +182,7 @@ async def _execute(
     started_at = utc_now()
     session = client.session
     errors: list[ErrorEntry] = []
+    plan_lines: list[str] = []
     stats: dict[str, TypeStats] = {}
     limiter = anyio.CapacityLimiter(
         max(1, min(profile.concurrency, session.limits.max_concurrent_requests))
@@ -214,6 +216,7 @@ async def _execute(
             profile=profile,
             reporter=_AccountReporter(reporter, account_id) if several_accounts else reporter,
             errors=errors,
+            plan_lines=plan_lines,
             limiter=limiter,
             dry_run=dry_run,
             stats=type_stats,
@@ -226,6 +229,7 @@ async def _execute(
         exit_code=ExitCode.PARTIAL if errors else ExitCode.OK,
         stats=stats,
         errors=errors,
+        plan=plan_lines,
     )
 
 
@@ -235,7 +239,7 @@ async def _run_syncer(syncer: Syncer, ctx: SyncContext) -> None:
         plan = await syncer.plan(ctx)
         if ctx.dry_run:
             ctx.stats.new = plan.count
-            ctx.reporter.log(f"{ctx.account_id} {ctx.data_type}: {plan.summary}")
+            ctx.plan_lines.append(f"{ctx.account_id} {ctx.data_type}: {plan.summary}")
         else:
             await syncer.apply(ctx, plan)
     except Exception as error:

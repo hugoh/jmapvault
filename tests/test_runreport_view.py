@@ -52,3 +52,9 @@ def test_errors_are_capped_at_fifty_with_pointer():
     assert "e49" in text
     assert "e50" not in text
     assert "and 3 more; see .jmapvault/runs/2026.json" in text.replace("\n", "")
+
+
+def test_dry_run_prints_the_plan_lines():
+    run = report().model_copy(update={"dry_run": True, "plan": ["A1 mail: 2 new, 0 deleted"]})
+
+    assert "A1 mail: 2 new, 0 deleted" in render(run)

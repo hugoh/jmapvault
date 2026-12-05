@@ -34,6 +34,7 @@ class RunReport(BaseModel):
     exit_code: int
     stats: dict[str, TypeStats] = {}
     errors: list[ErrorEntry] = []
+    plan: list[str] = []
 
     def stats_payload(self) -> dict[str, Any]:
         return {name: stats.model_dump() for name, stats in self.stats.items()}

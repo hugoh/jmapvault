@@ -23,6 +23,8 @@ def human_bytes(count: int) -> str:
 
 
 def render_run_report(report: RunReport, console: Console, report_path: Path | None = None) -> None:
+    for line in report.plan:
+        console.print(line, markup=False, highlight=False)
     if report.stats and not report.dry_run:
         console.print(_summary_table(report))
     if report.errors:
