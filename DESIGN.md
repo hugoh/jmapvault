@@ -97,7 +97,7 @@ User config: `~/.config/jmapvault/config.toml` (XDG; platform dir on macOS).
 [profiles.personal]
 server = "https://mail.example.com"     # or omit and use discovery from `user`
 user = "alice@example.com"
-auth = "basic"                            # basic | bearer | oauth2
+auth = "basic"                            # basic | bearer (oauth2: planned)
 password_command = "op read op://Personal/jmap/app-password"
 # or: credential = "keyring"  (service "jmapvault", username = user)
 destination = "/srv/backup/mail-alice"
@@ -114,7 +114,7 @@ max_wait_seconds = 60.0                   # longest single wait, incl. Retry-Aft
 
 [profiles.personal.mail]
 compress = "none"                         # none | zstd
-exports = []                              # ["maildir"] later
+exports = []                              # maildir/mbox: planned
 
 [profiles.personal.contacts]
 exports = ["vcard"]
@@ -347,15 +347,30 @@ sizes), which seed the batch size and concurrency defaults.
 ## Commands
 
 ```text
-jmapvault init [--profile NAME]        # prompts/flags; stores secret; makes meta
-jmapvault auth test|set [--profile]    # verify or update credentials
-jmapvault discover [--profile]
-jmapvault backup [--profile|--all-profiles] [--only TYPES] [--dry-run]
-                 [--concurrency N] [--progress auto|rich|log|none]
-jmapvault [-v] [--log-format text|json] ...   # global options
-jmapvault status [--profile]           # runs, counts, states, tombstones, errors
-jmapvault verify [--profile] [--deep]  # state vs files; --deep re-hashes content
+jmapvault [--config PATH] [--profile NAME] [-v] [--log-format text|json] CMD
+jmapvault init [--server URL] [--user U] [--destination DIR] [--auth METHOD]
+               [--password-command CMD] [--store-in-keyring]
+jmapvault auth test                    # connect and show the session
+jmapvault auth set [--stdin]           # store the secret in the keyring
+jmapvault discover [--json]
+jmapvault backup [--only TYPES] [--dry-run] [--concurrency N]
+                 [--progress auto|rich|log|none] [--all-profiles]
+jmapvault status
+jmapvault verify [--deep] [--json]     # state vs files; --deep re-hashes
 ```
+
+- Global options go before the subcommand. `--profile` selects the profile
+  and may be omitted when the config holds a single one.
+- `auth set` prompts for the secret (hidden, with confirmation), or reads it
+  from stdin with `--stdin`, stores it in the keyring for the profile's
+  `user` and sets `credential = "keyring"`. The secret is never echoed.
+- `backup --all-profiles` runs every profile in turn, sorted by name, each
+  with its own lock and state, and prints a header and summary per profile.
+  A fatal error in one profile does not stop the others. The exit code is
+  the highest of the per-profile codes. It cannot be combined with
+  `--profile`.
+- Planned, rejected by config validation for now: `auth = "oauth2"` and
+  Maildir/mbox export (`mail.exports`).
 
 Exit codes: `0` success, `1` completed with item errors, `2` fatal
 (config, auth, lock held, server unreachable after retries).

@@ -490,3 +490,136 @@ def test_backup_rejects_unknown_progress_mode(configured, server):
     result = invoke(configured, "backup", "--progress", "fancy")
 
     assert result.exit_code == 2
+
+
+def test_auth_set_stores_prompted_secret_in_keyring(config_path, destination, fake_keyring):
+    invoke(config_path, "--profile", "p", *init_args(destination))
+
+    result = invoke(config_path, "--profile", "p", "auth", "set", input="s3cret\ns3cret\n")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert fake_keyring.get_password("jmapvault", "alice@example.com") == "s3cret"
+    assert "s3cret" not in result.output
+    profile = tomllib.loads(config_path.read_text())["profiles"]["p"]
+    assert profile["credential"] == "keyring"
+
+
+def test_auth_set_rejects_mismatched_confirmation(config_path, destination, fake_keyring):
+    invoke(config_path, "--profile", "p", *init_args(destination))
+
+    result = invoke(config_path, "--profile", "p", "auth", "set", input="a\nb\na\nb\na\nb\n")
+
+    assert result.exit_code != ExitCode.OK
+    assert fake_keyring.get_password("jmapvault", "alice@example.com") is None
+
+
+def test_auth_set_stdin_reads_the_secret_without_prompting(config_path, destination, fake_keyring):
+    invoke(config_path, "--profile", "p", *init_args(destination))
+
+    result = invoke(config_path, "--profile", "p", "auth", "set", "--stdin", input="piped\n")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert fake_keyring.get_password("jmapvault", "alice@example.com") == "piped"
+    assert "piped" not in result.output
+    assert "Secret:" not in result.output
+
+
+def test_auth_set_stdin_rejects_empty_input(config_path, destination, fake_keyring):
+    invoke(config_path, "--profile", "p", *init_args(destination))
+
+    result = invoke(config_path, "--profile", "p", "auth", "set", "--stdin", input="\n")
+
+    assert result.exit_code == ExitCode.FATAL
+    assert fake_keyring.get_password("jmapvault", "alice@example.com") is None
+
+
+def test_auth_set_keeps_other_profile_fields(config_path, destination):
+    invoke(config_path, "--profile", "p", *init_args(destination, "--password-command", "echo x"))
+
+    invoke(config_path, "--profile", "p", "auth", "set", "--stdin", input="pw\n")
+
+    profile = tomllib.loads(config_path.read_text())["profiles"]["p"]
+    assert profile["password_command"] == "echo x"
+    assert profile["credential"] == "keyring"
+
+
+def test_auth_set_unknown_profile_exits_2(config_path, destination):
+    invoke(config_path, "--profile", "p", *init_args(destination))
+
+    result = invoke(config_path, "--profile", "nope", "auth", "set", "--stdin", input="pw\n")
+
+    assert result.exit_code == ExitCode.FATAL
+
+
+def add_second_profile(config_path, tmp_path, name="b", user="bob@example.com"):
+    return invoke(
+        config_path,
+        "--profile",
+        name,
+        "init",
+        "--server",
+        "https://mail.example.com",
+        "--user",
+        user,
+        "--destination",
+        str(tmp_path / f"backup-{name}"),
+    )
+
+
+def test_backup_all_profiles_runs_each_in_name_order(configured, tmp_path, destination, server):
+    add_second_profile(configured, tmp_path)
+    server.add_email("A1", RAW_1)
+
+    result = invoke(configured, "backup", "--all-profiles", "--progress", "none")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert "Profile b" in result.output
+    assert "Profile p" in result.output
+    assert len(list((destination / "A1" / "mail" / "objects").rglob("*.eml"))) == 1
+    assert len(list((tmp_path / "backup-b" / "A1" / "mail" / "objects").rglob("*.eml"))) == 1
+    assert state_db_path(destination).exists()
+    assert state_db_path(tmp_path / "backup-b").exists()
+
+
+def test_backup_all_profiles_is_sorted_by_name(configured, tmp_path, server):
+    add_second_profile(configured, tmp_path, name="a")
+
+    result = invoke(configured, "backup", "--all-profiles", "--progress", "none")
+
+    assert result.output.index("Profile a") < result.output.index("Profile p")
+
+
+def test_backup_all_profiles_fatal_in_one_does_not_stop_others(
+    configured, tmp_path, destination, server
+):
+    add_second_profile(configured, tmp_path, name="a")
+    server.add_email("A1", RAW_1)
+    with run_lock(tmp_path / "backup-a"):
+        result = invoke(configured, "backup", "--all-profiles", "--progress", "none")
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "lock" in result.output
+    assert len(list((destination / "A1" / "mail" / "objects").rglob("*.eml"))) == 1
+
+
+def test_backup_all_profiles_exit_code_is_the_maximum(configured, tmp_path, server):
+    add_second_profile(configured, tmp_path, name="a")
+    bad = server.add_email("A1", RAW_1)
+    server.failing_blobs = {bad.blob_id}
+
+    result = invoke(configured, "backup", "--all-profiles", "--progress", "none")
+
+    assert result.exit_code == ExitCode.PARTIAL, result.output
+
+
+def test_backup_all_profiles_conflicts_with_profile(configured, server):
+    result = invoke(configured, "--profile", "p", "backup", "--all-profiles")
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "--profile" in result.output
+
+
+def test_backup_all_profiles_without_profiles_exits_2(config_path):
+    result = invoke(config_path, "backup", "--all-profiles")
+
+    assert result.exit_code == ExitCode.FATAL

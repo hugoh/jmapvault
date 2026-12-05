@@ -57,7 +57,6 @@ concurrency = 2
 
 [profiles.work.mail]
 compress = "zstd"
-exports = ["maildir"]
 """
     profile = load_config(write(tmp_path, text)).profiles["work"]
 
@@ -67,7 +66,7 @@ exports = ["maildir"]
     assert profile.accounts == ["a1", "a2"]
     assert profile.allow_delete is True
     assert profile.mail.compress == "zstd"
-    assert profile.mail.exports == ["maildir"]
+    assert profile.mail.exports == []
 
 
 @pytest.mark.parametrize(
@@ -77,6 +76,8 @@ exports = ["maildir"]
         ("concurrency = 0", "concurrency"),
         ('types = ["mail", "fax"]', "types"),
         ("surprise = 1", "surprise"),
+        ('auth = "oauth2"', "not supported yet"),
+        ('[profiles.personal.mail]\nexports = ["maildir"]', "not supported yet"),
     ],
 )
 def test_validation_errors_name_the_profile_and_field(tmp_path, snippet, expected):

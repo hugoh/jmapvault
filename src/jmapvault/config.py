@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 
 import platformdirs
 import tomli_w
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from jmapvault.errors import ConfigError
 
@@ -22,7 +22,14 @@ class _Strict(BaseModel):
 
 class MailConfig(_Strict):
     compress: Literal["none", "zstd"] = "none"
-    exports: list[Literal["maildir"]] = []
+    exports: list[str] = []
+
+    @field_validator("exports")
+    @classmethod
+    def _reject_unimplemented_exports(cls, exports: list[str]) -> list[str]:
+        if exports:
+            raise ValueError(f"mail export {exports[0]!r} is not supported yet")
+        return exports
 
 
 class ContactsConfig(_Strict):
@@ -55,6 +62,13 @@ class ProfileConfig(_Strict):
     mail: MailConfig = MailConfig()
     contacts: ContactsConfig = ContactsConfig()
     calendars: CalendarsConfig = CalendarsConfig()
+
+    @field_validator("auth")
+    @classmethod
+    def _reject_unimplemented_auth(cls, auth: AuthMethod) -> AuthMethod:
+        if auth == "oauth2":
+            raise ValueError("auth = oauth2 is not supported yet; use basic or bearer")
+        return auth
 
 
 class Config(_Strict):

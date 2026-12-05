@@ -40,8 +40,6 @@ def store_secret(profile: ProfileConfig, secret: str) -> None:
 
 
 def build_auth(profile: ProfileConfig) -> httpx.Auth:
-    if profile.auth == "oauth2":
-        raise CredentialError("auth = oauth2 is not supported yet; use basic or bearer")
     secret = resolve_secret(profile)
     if profile.auth == "bearer":
         return BearerAuth(secret)

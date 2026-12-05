@@ -101,8 +101,3 @@ def test_bearer_profiles_build_bearer_auth(monkeypatch):
 
     assert isinstance(auth, BearerAuth)
     assert header_of(auth) == "Bearer tok"
-
-
-def test_oauth2_is_not_supported_yet(monkeypatch):
-    with pytest.raises(CredentialError, match="oauth2"):
-        build_auth(make_profile(auth="oauth2"))

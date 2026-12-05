@@ -67,7 +67,10 @@ before the subcommand.
    Missing `--user` and `--destination` are prompted for. Without
    `--profile`, the profile is named `default`.
 
-2. Check the credentials: `jmapvault --profile personal auth test`
+2. Check the credentials: `jmapvault --profile personal auth test`.
+   To store or replace the keyring secret later, run
+   `jmapvault --profile personal auth set` (prompts, hidden) or pipe it in
+   with `--stdin`.
 
 3. See what the server offers and what can be backed up:
    `jmapvault --profile personal discover` (`--json` for machine output)
@@ -83,6 +86,9 @@ before the subcommand.
    `jmapvault --profile personal verify --deep`
 
 `--profile` can be left out when the config holds a single profile.
+`backup --all-profiles` runs every profile in turn, sorted by name, and exits
+with the highest per-profile code; a fatal error in one profile does not stop
+the others. It cannot be combined with `--profile`.
 `backup` accepts `--only mail,contacts` (any of `mail`, `contacts`,
 `calendars`, `sieve`, `settings`) and `--concurrency N`. `verify --deep`
 re-hashes stored content; `verify --json` prints the report as JSON.
@@ -90,13 +96,13 @@ re-hashes stored content; `verify --json` prints the report as JSON.
 Credentials are resolved in this order: the `JMAPVAULT_PASSWORD` environment
 variable (`JMAPVAULT_TOKEN` when `auth = "bearer"`), then `password_command`,
 then the keyring. Secrets are never written to the backup directory.
-`auth = "oauth2"` is accepted by the config but not implemented yet.
+`auth = "oauth2"` is planned; the config rejects it for now.
 
 ## What is backed up
 
 | Data | Native format (source of truth) | Derived export |
 |---|---|---|
-| Mail | raw RFC 5322 `.eml`, optionally `.eml.zst` | none yet |
+| Mail | raw RFC 5322 `.eml`, optionally `.eml.zst` | none yet (Maildir/mbox planned) |
 | Mailboxes | `mailboxes.json` | none |
 | Contacts | JSContact JSON, one file per card | vCard 4.0 `.vcf` |
 | Calendars (beta) | JSCalendar JSON, one file per event | iCalendar `.ics` |
@@ -220,9 +226,9 @@ Each profile is a table `[profiles.<name>]`.
 |---|---|---|---|
 | `server` | string | none | JMAP server URL; discovered from `user` if unset |
 | `user` | string | required | Login, usually an email address |
-| `auth` | `basic`, `bearer`, `oauth2` | `basic` | `oauth2` is not implemented yet |
+| `auth` | `basic`, `bearer` (`oauth2` planned) | `basic` | `oauth2` is planned and rejected for now |
 | `password_command` | string | none | Command whose stdout is the secret |
-| `credential` | `keyring` | none | Set by `init --store-in-keyring` |
+| `credential` | `keyring` | none | Set by `init --store-in-keyring` and `auth set` |
 | `destination` | path | required | Backup directory |
 | `types` | list of `mail`, `contacts`, `calendars`, `sieve`, `settings` | all five | Data types to back up |
 | `accounts` | `primary`, `all`, or list of account ids | `primary` | Which accounts to back up |
@@ -243,7 +249,7 @@ Each profile is a table `[profiles.<name>]`.
 | Key | Type | Default | Description |
 |---|---|---|---|
 | `compress` | `none`, `zstd` | `none` | Compress stored messages (needs the `zstd` extra) |
-| `exports` | list of `maildir` | `[]` | Reserved; Maildir export is not implemented yet |
+| `exports` | list | `[]` | Reserved; Maildir/mbox export is planned, any value is rejected for now |
 
 `[profiles.<name>.contacts]`:
 

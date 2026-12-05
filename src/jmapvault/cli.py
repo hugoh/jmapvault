@@ -1,3 +1,4 @@
+import sys
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,7 +27,7 @@ from jmapvault.credentials import build_auth, store_secret
 from jmapvault.discovery import discover_session
 from jmapvault.discovery_view import render_report
 from jmapvault.engine import run_backup
-from jmapvault.errors import JmapvaultError
+from jmapvault.errors import CredentialError, JmapvaultError
 from jmapvault.exit_codes import ExitCode
 from jmapvault.logging_setup import LogFormat, configure_logging
 from jmapvault.meta import ensure_meta
@@ -112,15 +113,47 @@ def backup(
         ProgressMode,
         typer.Option(help="Progress display: rich bars on a terminal, log lines otherwise."),
     ] = ProgressMode.auto,
+    all_profiles: Annotated[
+        bool,
+        typer.Option("--all-profiles", help="Back up every profile in turn, sorted by name."),
+    ] = False,
 ) -> None:
     """Run a backup."""
+    options = _options(ctx)
     requested = _parse_types(only)
-    profile = _load_profile(_options(ctx))
+    if not all_profiles:
+        profile = _load_profile(options)
+        raise typer.Exit(
+            _backup_profile(options, profile, requested, concurrency, dry_run, progress)
+        )
+    if options.profile_name is not None:
+        raise _fail("--all-profiles cannot be combined with --profile")
+    config = _load_config(options)
+    if not config.profiles:
+        raise _fail("no profiles configured; run `jmapvault init`")
+    exit_code = ExitCode.OK
+    for name in sorted(config.profiles):
+        Console().print(f"== Profile {name} ==", markup=False, highlight=False)
+        profile = config.profiles[name]
+        try:
+            code = _backup_profile(options, profile, requested, concurrency, dry_run, progress)
+        except typer.Exit as fatal:
+            code = fatal.exit_code
+        exit_code = max(exit_code, code)
+    raise typer.Exit(exit_code)
+
+
+def _backup_profile(
+    options: Options,
+    profile: ProfileConfig,
+    requested: set[str] | None,
+    concurrency: int | None,
+    dry_run: bool,
+    progress: ProgressMode,
+) -> int:
     if concurrency is not None:
         profile = profile.model_copy(update={"concurrency": concurrency})
-    options = _options(ctx)
-    log_console = options.console
-    reporter = choose_reporter(progress, log_console)
+    reporter = choose_reporter(progress, options.console)
 
     async def run(client: AsyncJMAPClient) -> RunReport:
         return await run_backup(profile, client, only=requested, dry_run=dry_run, reporter=reporter)
@@ -134,7 +167,7 @@ def backup(
         raise _fail(str(error)) from error
     report_path = None if dry_run else run_report_path(profile.destination, report.started_at)
     render_run_report(report, Console(), report_path)
-    raise typer.Exit(report.exit_code)
+    return report.exit_code
 
 
 def _parse_types(value: str | None) -> set[str] | None:
@@ -239,16 +272,56 @@ def _merged_profile(
     return parsed.profiles[name]
 
 
+@auth_app.command("set")
+def auth_set(
+    ctx: typer.Context,
+    from_stdin: Annotated[
+        bool, typer.Option("--stdin", help="Read the secret from stdin instead of prompting.")
+    ] = False,
+) -> None:
+    """Store the profile's secret in the system keyring."""
+    options = _options(ctx)
+    try:
+        config = load_config(options.config_path)
+        name, profile = select_profile(config, options.profile_name)
+        secret = _read_secret_from_stdin() if from_stdin else _prompt_secret()
+        store_secret(profile, secret)
+        config.profiles[name] = _merged_profile(
+            config, name, {"credential": "keyring"}, options.config_path
+        )
+        save_config(config, options.config_path)
+    except JmapvaultError as error:
+        raise _fail(str(error)) from error
+    typer.echo(f"Secret for profile {name!r} stored in the keyring")
+
+
+def _prompt_secret() -> str:
+    return typer.prompt("Secret", hide_input=True, confirmation_prompt=True)
+
+
+def _read_secret_from_stdin() -> str:
+    secret = sys.stdin.read().rstrip("\r\n")
+    if not secret:
+        raise CredentialError("no secret received on stdin")
+    return secret
+
+
 @auth_app.command("test")
 def auth_test(ctx: typer.Context) -> None:
     """Connect to the server and show the session."""
     _with_session(_options(ctx), _print_session)
 
 
+def _load_config(options: Options) -> Config:
+    try:
+        return load_config(options.config_path)
+    except JmapvaultError as error:
+        raise _fail(str(error)) from error
+
+
 def _load_profile(options: Options) -> ProfileConfig:
     try:
-        config = load_config(options.config_path)
-        _, profile = select_profile(config, options.profile_name)
+        _, profile = select_profile(load_config(options.config_path), options.profile_name)
     except JmapvaultError as error:
         raise _fail(str(error)) from error
     return profile
