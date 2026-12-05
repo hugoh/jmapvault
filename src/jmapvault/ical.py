@@ -8,6 +8,7 @@ which covers dates up to 2037 only; unknown zone names degrade to floating times
 """
 
 import copy
+import math
 import re
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta, tzinfo
@@ -16,6 +17,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from icalendar import Alarm, Calendar, Event, vCalAddress, vRecur
 
+SECONDS_PER_DAY = 86400
 PRODID = "-//jmapvault//jmapvault//EN"
 FALLBACK_STAMP = datetime(1970, 1, 1, tzinfo=UTC)
 UTC_ZONES = frozenset({"UTC", "Etc/UTC"})
@@ -152,8 +154,9 @@ def _add_times(vevent: Event, event: Mapping[str, Any]) -> None:
     duration = _duration(event.get("duration"))
     if not duration:
         return
-    if all_day and isinstance(start, date) and not duration.seconds:
-        vevent.add("dtend", start + duration)
+    if all_day and isinstance(start, date):
+        whole_days = max(1, math.ceil(duration.total_seconds() / SECONDS_PER_DAY))
+        vevent.add("dtend", start + timedelta(days=whole_days))
     else:
         vevent.add("duration", duration)
 

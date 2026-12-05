@@ -42,22 +42,22 @@ async def test_full_sync_writes_json_vcf_and_addressbooks(pim, destination):
     assert report.exit_code == 0
     stats = report.stats["A1/contacts"]
     assert (stats.new, stats.errors) == (2, 0)
-    card = read_json(destination, f"A1/contacts/ab1/{first}.json")
+    card = read_json(destination, f"^a1/contacts/ab1/{first}.json")
     assert card["name"] == {"full": "Ada Lovelace"}
     assert card["addressBookIds"] == {"ab1": True}
-    vcf = (destination / f"A1/contacts/ab1/{first}.vcf").read_bytes().decode()
+    vcf = (destination / f"^a1/contacts/ab1/{first}.vcf").read_bytes().decode()
     assert "FN:Ada Lovelace\r\n" in vcf
     assert "EMAIL:ada@example.com\r\n" in vcf
-    assert (destination / f"A1/contacts/ab2/{second}.json").exists()
-    books = read_json(destination, "A1/contacts/addressbooks.json")
+    assert (destination / f"^a1/contacts/ab2/{second}.json").exists()
+    books = read_json(destination, "^a1/contacts/addressbooks.json")
     assert [book["id"] for book in books] == ["ab1", "ab2"]
     assert books[0]["name"] == "Personal"
     stored = item(destination, first)
     assert stored is not None
-    assert stored.path == f"A1/contacts/ab1/{first}.json"
+    assert stored.path == f"^a1/contacts/ab1/{first}.json"
     assert stored.sha256 is not None
     assert stored.meta["addressBookIds"] == ["ab1"]
-    assert stored.meta["files"] == [stored.path, f"A1/contacts/ab1/{first}.vcf"]
+    assert stored.meta["files"] == [stored.path, f"^a1/contacts/ab1/{first}.vcf"]
     account = pim.accounts["A1"]
     assert sync_state(destination, "ContactCard") == pim.contact_state(account)
     assert sync_state(destination, "AddressBook") == pim.address_book_state(account)
@@ -68,8 +68,8 @@ async def test_vcard_export_can_be_disabled(pim, destination):
 
     await backup(profile_for(destination, contacts={"exports": []}))
 
-    assert (destination / f"A1/contacts/ab1/{first}.json").exists()
-    assert not list((destination / "A1/contacts").rglob("*.vcf"))
+    assert (destination / f"^a1/contacts/ab1/{first}.json").exists()
+    assert not list((destination / "^a1/contacts").rglob("*.vcf"))
 
 
 async def test_card_in_several_address_books_is_stored_under_first_sorted_id(pim, destination):
@@ -79,8 +79,8 @@ async def test_card_in_several_address_books_is_stored_under_first_sorted_id(pim
 
     await backup(profile_for(destination))
 
-    assert (destination / f"A1/contacts/ab1/{card_id}.json").exists()
-    assert not (destination / f"A1/contacts/ab2/{card_id}.json").exists()
+    assert (destination / f"^a1/contacts/ab1/{card_id}.json").exists()
+    assert not (destination / f"^a1/contacts/ab2/{card_id}.json").exists()
     stored = item(destination, card_id)
     assert stored is not None
     assert stored.meta["addressBookIds"] == ["ab1", "ab2"]
@@ -89,7 +89,7 @@ async def test_card_in_several_address_books_is_stored_under_first_sorted_id(pim
 async def test_second_run_without_changes_fetches_nothing(pim, destination):
     seed(pim)
     await backup(profile_for(destination))
-    before = snapshot(destination / "A1")
+    before = snapshot(destination / "^a1")
     pim.api_calls.clear()
 
     report = await backup(profile_for(destination))
@@ -100,7 +100,7 @@ async def test_second_run_without_changes_fetches_nothing(pim, destination):
     assert "ContactCard/changes" in methods
     assert "ContactCard/get" not in methods
     assert "ContactCard/query" not in methods
-    assert snapshot(destination / "A1") == before
+    assert snapshot(destination / "^a1") == before
 
 
 async def test_incremental_create_update_destroy(pim, destination):
@@ -117,10 +117,10 @@ async def test_incremental_create_update_destroy(pim, destination):
     assert (stats.new, stats.updated, stats.deleted) == (1, 1, 1)
     assert "ContactCard/query" not in pim.methods_called()
     assert (
-        read_json(destination, f"A1/contacts/ab1/{created}.json")["name"]["full"] == "Alan Turing"
+        read_json(destination, f"^a1/contacts/ab1/{created}.json")["name"]["full"] == "Alan Turing"
     )
-    assert read_json(destination, f"A1/contacts/ab1/{first}.json")["name"]["full"] == "Ada King"
-    assert "FN:Ada King" in (destination / f"A1/contacts/ab1/{first}.vcf").read_text()
+    assert read_json(destination, f"^a1/contacts/ab1/{first}.json")["name"]["full"] == "Ada King"
+    assert "FN:Ada King" in (destination / f"^a1/contacts/ab1/{first}.vcf").read_text()
     gone = item(destination, second)
     assert gone is not None
     assert gone.deleted_at is not None
@@ -134,10 +134,10 @@ async def test_update_moving_between_address_books_relocates_files(pim, destinat
     pim.update_contact("A1", first, addressBookIds={"ab2": True})
     await backup(profile_for(destination))
 
-    assert not (destination / f"A1/contacts/ab1/{first}.json").exists()
-    assert not (destination / f"A1/contacts/ab1/{first}.vcf").exists()
-    assert (destination / f"A1/contacts/ab2/{first}.json").exists()
-    assert (destination / f"A1/contacts/ab2/{first}.vcf").exists()
+    assert not (destination / f"^a1/contacts/ab1/{first}.json").exists()
+    assert not (destination / f"^a1/contacts/ab1/{first}.vcf").exists()
+    assert (destination / f"^a1/contacts/ab2/{first}.json").exists()
+    assert (destination / f"^a1/contacts/ab2/{first}.vcf").exists()
 
 
 async def test_destroy_without_allow_delete_moves_files_to_trash(pim, destination):
@@ -147,10 +147,10 @@ async def test_destroy_without_allow_delete_moves_files_to_trash(pim, destinatio
 
     await backup(profile_for(destination))
 
-    assert not (destination / f"A1/contacts/ab1/{first}.json").exists()
-    assert not (destination / f"A1/contacts/ab1/{first}.vcf").exists()
-    assert (destination / f"A1/.trash/contacts/ab1/{first}.json").exists()
-    assert (destination / f"A1/.trash/contacts/ab1/{first}.vcf").exists()
+    assert not (destination / f"^a1/contacts/ab1/{first}.json").exists()
+    assert not (destination / f"^a1/contacts/ab1/{first}.vcf").exists()
+    assert (destination / f"^a1/.trash/contacts/ab1/{first}.json").exists()
+    assert (destination / f"^a1/.trash/contacts/ab1/{first}.vcf").exists()
 
 
 async def test_destroy_with_allow_delete_removes_files_after_grace(pim, destination):
@@ -161,14 +161,14 @@ async def test_destroy_with_allow_delete_removes_files_after_grace(pim, destinat
 
     await backup(profile)
 
-    assert (destination / f"A1/contacts/ab1/{first}.json").exists()
+    assert (destination / f"^a1/contacts/ab1/{first}.json").exists()
     assert item(destination, first) is not None
 
     await backup(profile_for(destination, allow_delete=True, delete_grace_days=0))
 
-    assert not (destination / f"A1/contacts/ab1/{first}.json").exists()
-    assert not (destination / f"A1/contacts/ab1/{first}.vcf").exists()
-    assert not (destination / "A1/.trash").exists()
+    assert not (destination / f"^a1/contacts/ab1/{first}.json").exists()
+    assert not (destination / f"^a1/contacts/ab1/{first}.vcf").exists()
+    assert not (destination / "^a1/.trash").exists()
     assert item(destination, first) is None
 
 
@@ -190,9 +190,9 @@ async def test_resync_when_changes_cannot_be_calculated(pim, destination):
     assert "ContactCard/query" in pim.methods_called()
     stats = report.stats["A1/contacts"]
     assert (stats.new, stats.updated, stats.deleted) == (1, 1, 1)
-    assert (destination / f"A1/contacts/ab1/{added}.json").exists()
-    assert read_json(destination, f"A1/contacts/ab1/{first}.json")["name"]["full"] == "Ada King"
-    assert (destination / f"A1/.trash/contacts/ab2/{second}.json").exists()
+    assert (destination / f"^a1/contacts/ab1/{added}.json").exists()
+    assert read_json(destination, f"^a1/contacts/ab1/{first}.json")["name"]["full"] == "Ada King"
+    assert (destination / f"^a1/.trash/contacts/ab2/{second}.json").exists()
     assert sync_state(destination, "ContactCard") == pim.contact_state(pim.accounts["A1"])
 
 

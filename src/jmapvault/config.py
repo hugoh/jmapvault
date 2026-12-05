@@ -1,4 +1,5 @@
 import os
+import stat
 import tomllib
 from pathlib import Path
 from typing import Annotated, Literal
@@ -8,9 +9,11 @@ import tomli_w
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
 from jmapvault.errors import ConfigError
+from jmapvault.store import atomic_write_bytes
 
 CONFIG_ENV_VAR = "JMAPVAULT_CONFIG"
 APP_NAME = "jmapvault"
+PRIVATE_MODE = 0o600
 
 DataType = Literal["mail", "contacts", "calendars", "sieve", "settings"]
 AuthMethod = Literal["basic", "bearer", "oauth2"]
@@ -137,5 +140,8 @@ def save_config(config: Config, path: Path) -> None:
         for name, profile in config.profiles.items()
     }
     data = {"profiles": profiles}
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(tomli_w.dumps(data))
+    try:
+        mode = stat.S_IMODE(path.stat().st_mode)
+    except FileNotFoundError:
+        mode = PRIVATE_MODE
+    atomic_write_bytes(path, tomli_w.dumps(data).encode(), mode=mode)

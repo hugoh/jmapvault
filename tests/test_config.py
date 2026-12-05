@@ -6,6 +6,7 @@ from jmapvault.config import (
     Config,
     default_config_path,
     load_config,
+    save_config,
     select_profile,
 )
 from jmapvault.errors import ConfigError
@@ -155,3 +156,21 @@ def test_unknown_profile_is_an_error(tmp_path):
 def test_empty_config_has_no_profile_to_select():
     with pytest.raises(ConfigError, match="no profiles"):
         select_profile(Config(), None)
+
+
+def test_save_config_creates_private_file_atomically(tmp_path: Path):
+    path = tmp_path / "sub" / "config.toml"
+    save_config(load_config(write(tmp_path, MINIMAL)), path)
+
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert load_config(path).profiles["personal"].user == "alice@example.com"
+    assert [p.name for p in path.parent.iterdir()] == ["config.toml"]
+
+
+def test_save_config_preserves_existing_mode(tmp_path: Path):
+    path = write(tmp_path, MINIMAL)
+    path.chmod(0o640)
+
+    save_config(load_config(path), path)
+
+    assert path.stat().st_mode & 0o777 == 0o640

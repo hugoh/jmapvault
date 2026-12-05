@@ -325,3 +325,16 @@ def test_report_json_round_trips(backup):
     assert payload["exit_code"] == 0
     assert payload["problems"][0]["kind"] == "index-stale"
     assert Problem(**payload["problems"][0]).severity == "warning"
+
+
+def test_ids_differing_only_in_case_verify_clean_and_orphans_report_decoded_account(backup):
+    backup.add_contact("Abc", b"{}")
+    backup.add_contact("aBc", b"{}")
+    backup.write_mail_index()
+    assert backup.verify().problems == []
+
+    backup.write(backup.store.sieve_path(ACCOUNT, "Ghost"), b"")
+    report = backup.verify()
+
+    assert kinds(report) == ["orphan"]
+    assert report.problems[0].account_id == ACCOUNT

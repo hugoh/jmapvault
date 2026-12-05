@@ -1,4 +1,6 @@
 import json
+import shutil
+import sqlite3
 import tomllib
 
 import httpx
@@ -372,7 +374,7 @@ def test_backup_downloads_mail_and_prints_a_summary(configured, destination, ser
     assert result.exit_code == ExitCode.OK, result.output
     assert "A1" in result.output
     assert "mail" in result.output
-    assert len(list((destination / "A1" / "mail" / "objects").rglob("*.eml"))) == 2
+    assert len(list((destination / "^a1" / "mail" / "objects").rglob("*.eml"))) == 2
     with StateDB(state_db_path(destination)) as db:
         assert db.get_sync_state("A1", "Email") is not None
 
@@ -575,8 +577,8 @@ def test_backup_all_profiles_runs_each_in_name_order(configured, tmp_path, desti
     assert result.exit_code == ExitCode.OK, result.output
     assert "Profile b" in result.output
     assert "Profile p" in result.output
-    assert len(list((destination / "A1" / "mail" / "objects").rglob("*.eml"))) == 1
-    assert len(list((tmp_path / "backup-b" / "A1" / "mail" / "objects").rglob("*.eml"))) == 1
+    assert len(list((destination / "^a1" / "mail" / "objects").rglob("*.eml"))) == 1
+    assert len(list((tmp_path / "backup-b" / "^a1" / "mail" / "objects").rglob("*.eml"))) == 1
     assert state_db_path(destination).exists()
     assert state_db_path(tmp_path / "backup-b").exists()
 
@@ -599,7 +601,7 @@ def test_backup_all_profiles_fatal_in_one_does_not_stop_others(
 
     assert result.exit_code == ExitCode.FATAL
     assert "lock" in result.output
-    assert len(list((destination / "A1" / "mail" / "objects").rglob("*.eml"))) == 1
+    assert len(list((destination / "^a1" / "mail" / "objects").rglob("*.eml"))) == 1
 
 
 def test_backup_all_profiles_exit_code_is_the_maximum(configured, tmp_path, server):
@@ -623,3 +625,43 @@ def test_backup_all_profiles_without_profiles_exits_2(config_path):
     result = invoke(config_path, "backup", "--all-profiles")
 
     assert result.exit_code == ExitCode.FATAL
+
+
+def test_unwritable_destination_exits_2_without_traceback(configured, server, monkeypatch):
+    def refuse(*args, **kwargs):
+        raise PermissionError(13, "Permission denied", "/backup")
+
+    monkeypatch.setattr("jmapvault.cli.ensure_meta", refuse)
+
+    result = invoke(configured, "backup", "--progress", "none")
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "error:" in result.output
+    assert "Permission denied" in result.output
+    assert "Traceback" not in result.output
+
+
+def test_sqlite_error_exits_2_without_traceback(configured, server, monkeypatch):
+    async def broken(*args, **kwargs):
+        raise sqlite3.OperationalError("database or disk is full")
+
+    monkeypatch.setattr("jmapvault.cli.run_backup", broken)
+
+    result = invoke(configured, "backup", "--progress", "none")
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "database or disk is full" in result.output
+    assert "Traceback" not in result.output
+
+
+def test_all_profiles_continues_after_an_os_error(configured, tmp_path, destination, server):
+    add_second_profile(configured, tmp_path, name="a")
+    server.add_email("A1", RAW_1)
+    shutil.rmtree(tmp_path / "backup-a" / ".jmapvault")
+    (tmp_path / "backup-a" / ".jmapvault").write_text("not a directory")
+
+    result = invoke(configured, "backup", "--all-profiles", "--progress", "none")
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "error:" in result.output
+    assert len(list((destination / "^a1" / "mail" / "objects").rglob("*.eml"))) == 1

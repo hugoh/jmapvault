@@ -5,6 +5,7 @@ from pathlib import Path
 import tomli_w
 
 from jmapvault.errors import ConfigError
+from jmapvault.store import atomic_write_bytes
 
 FORMAT_VERSION = 1
 META_DIR = ".jmapvault"
@@ -20,12 +21,11 @@ def ensure_meta(destination: Path, *, server: str | None, user: str) -> None:
     if path.exists():
         _check_identity(path, server=server, user=user)
         return
-    path.parent.mkdir(parents=True, exist_ok=True)
     meta: dict[str, object] = {"user": user, "format_version": FORMAT_VERSION}
     if server:
         meta["server"] = server
     meta["created_at"] = datetime.now(UTC).isoformat(timespec="seconds")
-    path.write_text(tomli_w.dumps(meta))
+    atomic_write_bytes(path, tomli_w.dumps(meta).encode())
 
 
 def _check_identity(path: Path, *, server: str | None, user: str) -> None:

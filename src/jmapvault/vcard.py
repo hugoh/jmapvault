@@ -4,7 +4,9 @@ Only the common properties are mapped; anything else is skipped because the
 JSContact JSON is the lossless copy.
 """
 
+import re
 from collections.abc import Iterable, Mapping
+from datetime import UTC, datetime
 from typing import Any
 
 CRLF = "\r\n"
@@ -24,11 +26,28 @@ EXTENDED_KINDS = ("room", "apartment", "floor", "building", "landmark")
 ANNIVERSARY_PROPERTIES = {"birth": "BDAY", "death": "DEATHDATE", "wedding": "ANNIVERSARY"}
 
 Card = Mapping[str, Any]
+_CONTROL_CHARACTERS = re.compile(r"[\x00-\x1f\x7f]")
+_TEXT_CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def uri_value(value: str) -> str:
+    return _CONTROL_CHARACTERS.sub("", value)
+
+
+def _rev(updated: object) -> str | None:
+    try:
+        moment = datetime.fromisoformat(str(updated))
+    except ValueError:
+        return None
+    if moment.tzinfo is not None:
+        moment = moment.astimezone(UTC)
+    return moment.strftime("%Y%m%dT%H%M%SZ")
 
 
 def escape_text(value: str) -> str:
     return (
-        value.replace("\\", "\\\\")
+        _TEXT_CONTROL_CHARACTERS.sub("", value)
+        .replace("\\", "\\\\")
         .replace("\r\n", "\n")
         .replace("\r", "\n")
         .replace("\n", "\\n")
@@ -169,12 +188,12 @@ def _address_line(address: Card) -> str:
 def _identity_lines(card: Card) -> list[str]:
     lines = []
     if card.get("uid"):
-        lines.append(_line("UID", str(card["uid"]).replace("\n", "")))
+        lines.append(_line("UID", uri_value(str(card["uid"]))))
     if card.get("kind"):
-        lines.append(_line("KIND", str(card["kind"])))
+        lines.append(_line("KIND", uri_value(str(card["kind"]))))
     members = card.get("members")
     if isinstance(members, Mapping):
-        lines.extend(_line("MEMBER", str(uid)) for uid, on in members.items() if on)
+        lines.extend(_line("MEMBER", uri_value(str(uid))) for uid, on in members.items() if on)
     lines.append(_line("FN", escape_text(_display_name(card))))
     components = _name_components(card)
     if components:
@@ -225,11 +244,13 @@ def _contact_lines(card: Card) -> list[str]:
             if on and f in PHONE_FEATURE_TYPES
         ]
         is_uri = number.startswith("tel:")
-        value = number if is_uri else escape_text(number)
+        value = uri_value(number) if is_uri else escape_text(number)
         lines.append(_line("TEL", value, _type_params(phone, features, uri=is_uri)))
     lines.extend(_address_line(address) for address in _entries(card, "addresses"))
     for key in ("links", "onlineServices"):
-        lines.extend(_line("URL", str(e["uri"])) for e in _entries(card, key) if e.get("uri"))
+        lines.extend(
+            _line("URL", uri_value(str(e["uri"]))) for e in _entries(card, key) if e.get("uri")
+        )
     return lines
 
 
@@ -250,9 +271,9 @@ def _personal_lines(card: Card) -> list[str]:
         names = sorted(k for k, on in keywords.items() if on)
         if names:
             lines.append(_line("CATEGORIES", ",".join(escape_text(k) for k in names)))
-    if card.get("updated"):
-        stamp = str(card["updated"]).replace("-", "").replace(":", "")
-        lines.append(_line("REV", stamp))
+    revision = _rev(card["updated"]) if card.get("updated") else None
+    if revision:
+        lines.append(_line("REV", revision))
     return lines
 
 

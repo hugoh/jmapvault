@@ -239,3 +239,21 @@ def test_event_without_timestamps_still_has_dtstamp():
     ics = jscalendar_to_ics(event).decode()
 
     assert "DTSTAMP:" in ics
+
+
+def test_all_day_event_with_time_duration_rounds_up_to_whole_days():
+    ics = convert(
+        start="2026-03-01T00:00:00", duration="PT12H", showWithoutTime=True, timeZone=None
+    )
+
+    found = lines(ics)
+    assert "DTEND;VALUE=DATE:20260302" in found
+    assert not any(line.startswith("DURATION") for line in found)
+
+
+def test_all_day_event_with_mixed_duration_rounds_up():
+    ics = convert(
+        start="2026-03-01T00:00:00", duration="P1DT1H", showWithoutTime=True, timeZone=None
+    )
+
+    assert "DTEND;VALUE=DATE:20260303" in lines(ics)

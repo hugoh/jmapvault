@@ -5,6 +5,7 @@ import httpx
 from jmapvault.config import ProfileConfig
 from jmapvault.engine import NullReporter, run_backup
 from jmapvault.session import connect
+from jmapvault.store import encode_component
 from tests.fake_jmap import BASE
 
 RAW_1 = b"From: bob@example.com\r\nSubject: one\r\n\r\nfirst\r\n"
@@ -58,4 +59,4 @@ def snapshot(directory: Path) -> dict[str, bytes]:
 
 
 def object_files(destination: Path, account: str = "A1") -> list[Path]:
-    return sorted((destination / account / "mail" / "objects").rglob("*.eml*"))
+    return sorted((destination / encode_component(account) / "mail" / "objects").rglob("*.eml*"))

@@ -192,3 +192,48 @@ def test_read_only_sees_committed_data_still_in_the_wal(tmp_path):
     with StateDB(path, read_only=True) as reader:
         assert reader.get_sync_state("A1", "Email") == "s42"
     writer.close()
+
+
+def test_pending_items_count_attempts_and_clear(db: StateDB, clock: FakeClock):
+    db.add_pending("a1", "Email", "e1", "boom")
+    clock.advance(minutes=1)
+    db.add_pending("a1", "Email", "e1", "boom again")
+    db.add_pending("a1", "Email", "e2", "nope")
+    db.add_pending("a1", "ContactCard", "c1", "bad")
+
+    assert db.pending_ids("a1", "Email") == ["e1", "e2"]
+    [first, _] = db.pending_items("a1", "Email")
+    assert (first.item_id, first.attempts, first.last_error) == ("e1", 2, "boom again")
+    assert first.updated_at == "2026-12-05T10:01:00Z"
+    assert db.pending_counts() == {("a1", "ContactCard"): 1, ("a1", "Email"): 2}
+
+    db.clear_pending("a1", "Email", ["e1", "unknown"])
+
+    assert db.pending_ids("a1", "Email") == ["e2"]
+
+
+def test_v1_database_is_migrated_with_a_pending_table(tmp_path: Path):
+    path = tmp_path / "state.db"
+    connection = sqlite3.connect(path)
+    MIGRATIONS[0](connection)
+    connection.execute("PRAGMA user_version = 1")
+    connection.commit()
+    connection.close()
+
+    with StateDB(path) as state:
+        assert state.schema_version == len(MIGRATIONS) >= 2
+        state.add_pending("a1", "Email", "e1", "x")
+        assert state.pending_ids("a1", "Email") == ["e1"]
+
+
+def test_read_only_v1_database_reports_no_pending(tmp_path: Path):
+    path = tmp_path / "state.db"
+    connection = sqlite3.connect(path)
+    MIGRATIONS[0](connection)
+    connection.execute("PRAGMA user_version = 1")
+    connection.commit()
+    connection.close()
+
+    with StateDB(path, read_only=True) as state:
+        assert state.pending_ids("a1", "Email") == []
+        assert state.pending_counts() == {}

@@ -1,6 +1,6 @@
 import json
 import sqlite3
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -77,7 +77,24 @@ CREATE TABLE runs (
 )
 
 
-MIGRATIONS: list[Migration] = [_migrate_v1]
+def _migrate_v2(connection: sqlite3.Connection) -> None:
+    connection.execute(
+        """
+CREATE TABLE pending (
+          account_id TEXT NOT NULL,
+          data_type TEXT NOT NULL,
+          item_id TEXT NOT NULL,
+          attempts INTEGER NOT NULL,
+          last_error TEXT,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (account_id, data_type, item_id)
+        )
+        """
+    )
+
+
+PENDING_SCHEMA_VERSION = 2
+MIGRATIONS: list[Migration] = [_migrate_v1, _migrate_v2]
 
 
 @dataclass(frozen=True)
@@ -99,6 +116,16 @@ class Item:
     first_seen: str
     last_seen: str
     deleted_at: str | None
+
+
+@dataclass(frozen=True)
+class PendingItem:
+    account_id: str
+    data_type: str
+    item_id: str
+    attempts: int
+    last_error: str | None
+    updated_at: str
 
 
 @dataclass(frozen=True)
@@ -336,6 +363,46 @@ class StateDB:
             "GROUP BY account_id, data_type ORDER BY account_id, data_type"
         )
         return {(row["account_id"], row["data_type"]): row["n"] for row in rows}
+
+    def add_pending(self, account_id: str, data_type: str, item_id: str, error: str) -> None:
+        self._connection.execute(
+            "INSERT INTO pending (account_id, data_type, item_id, attempts, last_error, "
+            "updated_at) VALUES (?, ?, ?, 1, ?, ?) "
+            "ON CONFLICT (account_id, data_type, item_id) DO UPDATE SET "
+            "attempts = attempts + 1, last_error = excluded.last_error, "
+            "updated_at = excluded.updated_at",
+            (account_id, data_type, item_id, error, self._now()),
+        )
+
+    def clear_pending(self, account_id: str, data_type: str, item_ids: Iterable[str]) -> None:
+        self._connection.executemany(
+            "DELETE FROM pending WHERE account_id = ? AND data_type = ? AND item_id = ?",
+            [(account_id, data_type, item_id) for item_id in item_ids],
+        )
+
+    def pending_ids(self, account_id: str, data_type: str) -> list[str]:
+        return [item.item_id for item in self.pending_items(account_id, data_type)]
+
+    def pending_items(
+        self, account_id: str | None = None, data_type: str | None = None
+    ) -> list[PendingItem]:
+        """Pending items, optionally for one account and type; none before schema v2."""
+        if self.schema_version < PENDING_SCHEMA_VERSION:
+            return []
+        rows = self._connection.execute(
+            "SELECT * FROM pending WHERE (:account IS NULL OR account_id = :account) "
+            "AND (:type IS NULL OR data_type = :type) "
+            "ORDER BY account_id, data_type, item_id",
+            {"account": account_id, "type": data_type},
+        ).fetchall()
+        return [PendingItem(**dict(row)) for row in rows]
+
+    def pending_counts(self) -> dict[tuple[str, str], int]:
+        counts: dict[tuple[str, str], int] = {}
+        for item in self.pending_items():
+            key = (item.account_id, item.data_type)
+            counts[key] = counts.get(key, 0) + 1
+        return counts
 
     def begin_run(self, *, dry_run: bool) -> int:
         cursor = self._connection.execute(

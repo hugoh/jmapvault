@@ -177,6 +177,15 @@ simple to reason about and to restore.
 
 All writes go to a temp file in the same directory, `fsync`, then `rename`.
 
+Every JMAP id used as a path component (account, address book, calendar,
+object and script ids) is encoded so that two ids differing only in case
+never collide on case-insensitive filesystems (macOS APFS, Windows). JMAP
+ids use `[A-Za-z0-9_-]`, so `^` is free: each uppercase letter becomes `^`
+followed by its lowercase letter, everything else is kept. `Mab-C` is stored
+as `^mab-^c`. The encoding is stable and reversible; `state.db` and the
+JSON files keep the original ids, and `<accountId>` above stands for the
+encoded form. Mail object paths use lowercase SHA-256 hex and are unaffected.
+
 ### Email: content-addressed eml store
 
 - The raw RFC 5322 message (from the email's `blobId`) is stored once under
@@ -267,39 +276,66 @@ CREATE TABLE runs (
   stats TEXT,                          -- JSON counts per type
   errors TEXT                          -- JSON list
 );
+
+CREATE TABLE pending (                 -- v2: items that failed, to retry
+  account_id TEXT, data_type TEXT, item_id TEXT,
+  attempts INTEGER,                    -- failed attempts so far
+  last_error TEXT, updated_at TEXT,
+  PRIMARY KEY (account_id, data_type, item_id)
+);
 ```
 
-Schema migrations are versioned (`PRAGMA user_version`).
+Schema migrations are versioned (`PRAGMA user_version`); v2 adds `pending`.
 
-Commit discipline: a type's `sync_state.state` is only advanced after all
-items from that `/changes` response are durably written. A crash mid-run
-therefore replays at most one batch, and writes are idempotent (content
-addressing, upserts).
+Commit discipline: a type's `sync_state.state` is only advanced after every
+item from that `/changes` response (or listing) is durably written or
+recorded in `pending`, in one transaction with the tombstones and `pending`
+updates. A crash mid-run therefore replays at most one run's changes, and
+writes are idempotent (content addressing, upserts).
+
+Item errors do not hold the state back: one permanently failing item would
+otherwise pin the type forever and make every run replay the same window.
+The failed id goes to `pending` instead (`attempts` counts failures,
+`last_error` keeps the latest message); `status` lists pending items and
+counts, and the run report has a per-type `pending` count. Only type-level
+failures (`/changes`, `/query` or the container `/get` failing) leave the
+state where it was.
 
 ## Sync algorithm
 
 Per account, per data type:
 
+0. Every run first retries the type's `pending` ids: fetched again if not
+   stored, refreshed if stored. Success removes them from `pending`; a
+   `notFound` from `/get` tombstones the item and removes it; another
+   failure bumps `attempts`.
 1. No stored state → **full sync**: read the `state` first (`/get` with
-   `ids: []`), then `/query` (paged by `position`, `calculateTotal`) for all ids,
-   `/get` in batches, write. The captured state is stored only if the whole
-   listing was processed without item errors; otherwise the next run repeats
-   the full sync and skips items already in `items` whose file exists
-   (resumable, idempotent). The full listing also tombstones live ids missing
-   from it and refreshes `meta` of ids already present.
+   `ids: []`), then list all ids (see *Listing consistency*), `/get` in
+   batches, write. Items already in `items` whose file exists are not fetched
+   again (mail refreshes their `meta`). The captured state is stored once the
+   listing is processed, even if some items failed (they are in `pending`).
 2. Stored state → **incremental**: `/changes(sinceState, maxChanges)` until
    `hasMoreChanges` is false (`changes.collect_changes`, shared by all types).
-   The pages are merged: created-then-destroyed cancels out, created+updated is
-   created.
-   - `created` → fetch and write (skipped if already live with its file).
-   - `updated` → for email, `Email/get` of `mailboxIds` and `keywords` only and
-     update `meta` (content is immutable); for other types, rewrite the JSON
-     and exports.
+   The pages are merged in order, the latest page winning: created+updated is
+   created; created-then-destroyed stays destroyed (the item may already be
+   stored, see below; tombstoning an unknown id is a no-op);
+   destroyed-then-created (or updated) is live again and not destroyed.
+   - `created` → fetch and write. An id already live with its file was
+     written beyond the stored state (by a full listing, which stores the
+     state read *before* listing, or by an earlier run that advanced past
+     it); it takes the `updated` path so later edits are not lost.
+   - `updated` → for email, `Email/get` of `mailboxIds` and `keywords` only
+     and update `meta` (content is immutable); for other types, refetch,
+     rewrite the JSON and exports, writing only files whose content changed.
    - `destroyed` → tombstone (`deleted_at`).
+   - Enabled exports (vCard, iCalendar) are back-filled: live objects whose
+     `meta["files"]` has no export are refetched and rewritten, so turning an
+     export on later, or an export that failed, is caught up.
+   - A `notFound` from any item `/get` tombstones the item.
    - Mailboxes: `Mailbox/changes`; if anything changed, all mailboxes are
      re-fetched and `mailboxes.json` is rewritten.
-   - The new state is stored in the same transaction as the tombstones, and
-     only when the type had no errors.
+   - The new state is stored in the same transaction as the tombstones and
+     `pending` updates (see *State*).
    - Deletion policy: with `allow_delete = true`, a tombstone older than
      `delete_grace_days` is purged from `items` and its file removed, unless a
      live item (any account) still points at the same file. With
@@ -315,6 +351,26 @@ Per account, per data type:
    before listing. Mail never re-downloads content already present; contacts and
    calendar events (small, mutable) refetch and rewrite every object, writing
    only files whose content changed.
+
+**Listing consistency.** `/query` is paged by `position`, so if an earlier
+item is deleted between two page requests every later item shifts down and
+one is skipped: it would never be backed up (`/changes` from the captured
+state never mentions it) or, on resync, be tombstoned while still live.
+Two safeguards (`syncers.consistency`):
+
+- Each page's `queryState` is compared; if it changed during the listing,
+  the listing is restarted, up to 3 attempts. If it never settles, the union
+  of all ids seen is processed but the captured state is not stored (an
+  error is reported), so the next run lists again.
+- Ids that are live in `items` or pending but absent from the listing are
+  only tombstoned when `/get` (`properties: ["id"]`) returns them in
+  `notFound`; ids it still returns are fetched or refreshed like listed ones.
+
+**Exports.** For contacts and calendars the export is rendered before any
+file is written. The JSON is always written and recorded; if rendering or
+writing the export fails, a warning error is reported, `meta["files"]` lists
+only the JSON (a stale export is removed) and the back-fill rule above
+retries it on the next run.
 
 Mailboxes, address books and calendars (containers) are synced before their
 items. Email blobs are downloaded concurrently, bounded by `concurrency`.
@@ -388,14 +444,16 @@ Exit codes: `0` success, `1` completed with item errors, `2` fatal
   available on that path).
 - Exhausted retries become a per-item or per-type error, never a crash.
 - Errors are also logged at WARNING with `account`, `data_type`, `item_id`.
-- Per-item failures (bad blob, malformed object) are recorded and skipped;
-  the item is retried on the next run because its id is not in `items`.
-- Per-type failures (method error) stop that type, not the run.
+- Per-item failures (bad blob, malformed object, a failed `/get` batch) are
+  reported and recorded in `pending`; the type's state still advances and
+  the next run retries them first.
+- Per-type failures (`/changes` or `/query` method error) stop that type,
+  not the run, and leave its state unchanged.
 - Concurrency: one task group per run; blob downloads and `/get` batches are
   bounded by a limiter sized from config and `maxConcurrentRequests`.
 - A lock file in `.jmapvault/` prevents overlapping scheduled runs.
 - End of run: summary table (per type: new, updated, deleted, errors,
-  bytes, duration), errors listed, run record written to `runs` and
+  pending, bytes, duration), errors listed, run record written to `runs` and
   `runs/*.json`.
 
 ## Progress

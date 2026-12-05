@@ -34,3 +34,15 @@ def test_populated_state(tmp_path: Path):
         output = render(db)
     for needle in ("acct1", "Email", "state-xyz", "oops", "e9"):
         assert needle in output
+
+
+def test_pending_items_are_shown(tmp_path: Path):
+    with StateDB(tmp_path / "state.db") as db:
+        db.set_sync_state("acct1", "Email", "s1")
+        db.add_pending("acct1", "Email", "e7", "download failed: 404")
+        run = db.begin_run(dry_run=False)
+        db.finish_run(run, exit_code=1, stats={}, errors=[])
+        output = render(db)
+    assert "Pending" in output
+    assert "e7" in output
+    assert "download failed: 404" in output

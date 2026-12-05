@@ -97,7 +97,7 @@ def test_verify_json_output(config_path, destination):
 
 def test_verify_warnings_only_exit_zero(config_path, destination):
     seed(destination)
-    stray = destination / "A1" / "sieve" / "ghost.sieve"
+    stray = destination / "^a1" / "sieve" / "ghost.sieve"
     stray.parent.mkdir(parents=True)
     stray.write_bytes(b"")
 
@@ -105,3 +105,19 @@ def test_verify_warnings_only_exit_zero(config_path, destination):
 
     assert result.exit_code == ExitCode.OK
     assert "orphan" in result.output
+
+
+def test_verify_os_error_exits_2_without_traceback(tmp_path, monkeypatch):
+    config_path = tmp_path / "config.toml"
+    config_path.write_text(f'[profiles.p]\nuser = "a@b.c"\ndestination = "{tmp_path / "backup"}"\n')
+
+    def refuse(*args, **kwargs):
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr("jmapvault.cli.verify_backup", refuse)
+
+    result = runner.invoke(app, ["--config", str(config_path), "verify"])
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "Permission denied" in result.output
+    assert "Traceback" not in result.output

@@ -12,6 +12,7 @@ from jmapvault.engine import Plan, SyncContext, describe_error
 from jmapvault.retry import download_blob
 from jmapvault.state import Item
 from jmapvault.store import atomic_write_json, atomic_write_jsonl
+from jmapvault.syncers.consistency import ItemOutcome, list_everything, settle_pending
 
 EMAIL_STATE = "Email"
 MAILBOX_STATE = "Mailbox"
@@ -37,6 +38,7 @@ class MailPlan(Plan):
     missing_ids: list[str] = field(default_factory=list)
     refresh_ids: list[str] = field(default_factory=list)
     destroyed_ids: list[str] = field(default_factory=list)
+    pending_ids: list[str] = field(default_factory=list)
     mailbox_state: str | None = None
     mailboxes_changed: bool = True
     listing: bool = False
@@ -61,6 +63,7 @@ class MailSyncer:
 
     ``cannotCalculateChanges`` falls back to a resync: list everything, fetch what is
     missing, tombstone what vanished and refresh the metadata of what is present.
+    Ids pending from earlier runs are retried first; see ``syncers.consistency``.
     """
 
     data_type = "mail"
@@ -98,6 +101,8 @@ class MailSyncer:
         if not plan.listing:
             parts.append(f"{len(plan.refresh_ids)} updated")
         parts.append(f"{len(plan.destroyed_ids)} deleted")
+        if plan.pending_ids:
+            parts.append(f"{len(plan.pending_ids)} retried")
         if plan.purgeable:
             parts.append(f"{plan.purgeable} to purge")
         prefix = "resync: " if plan.resync else ""
@@ -105,17 +110,21 @@ class MailSyncer:
         return plan
 
     async def _plan_incremental(self, ctx: SyncContext, changes: ChangeSet) -> MailPlan:
-        missing = list(changes.created)
+        pending = ctx.state.pending_ids(ctx.account_id, EMAIL_STATE)
+        touched = dict.fromkeys([*pending, *changes.created, *changes.updated])
+        missing: list[str] = []
         refresh: list[str] = []
-        for email_id in changes.updated:
-            (refresh if self._is_present(ctx, email_id) else missing).append(email_id)
+        for email_id in touched:
+            if email_id not in changes.destroyed:
+                (refresh if self._is_present(ctx, email_id) else missing).append(email_id)
         plan = MailPlan(
             count=0,
             summary="",
             email_state=changes.new_state,
-            missing_ids=[i for i in missing if not self._is_present(ctx, i)],
+            missing_ids=missing,
             refresh_ids=refresh,
             destroyed_ids=list(changes.destroyed),
+            pending_ids=pending,
         )
         await self._plan_mailboxes(ctx, plan)
         return plan
@@ -134,44 +143,22 @@ class MailSyncer:
         plan.mailbox_state = changes.new_state
 
     async def _plan_listing(self, ctx: SyncContext) -> MailPlan:
-        # The state must be read before listing so changes made while listing are
-        # picked up by the next incremental run.
-        snapshot = await ctx.client.call(
-            "Email/get", {"ids": [], "properties": ["id"]}, account_id=ctx.account_id
+        pending = ctx.state.pending_ids(ctx.account_id, EMAIL_STATE)
+        listed = await list_everything(
+            ctx, EMAIL_STATE, self._page_size_for(ctx), {"sort": RECEIVED_AT_ASCENDING}, pending
         )
-        email_ids = await self._list_email_ids(ctx)
-        listed = set(email_ids)
-        present = [i for i in email_ids if self._is_present(ctx, i)]
+        present = [i for i in listed.ids if self._is_present(ctx, i)]
         present_set = set(present)
         return MailPlan(
             count=0,
             summary="",
-            email_state=snapshot.state,
-            missing_ids=[i for i in email_ids if i not in present_set],
+            email_state=listed.state,
+            missing_ids=[i for i in listed.ids if i not in present_set],
             refresh_ids=present,
-            destroyed_ids=sorted(ctx.state.live_item_ids(ctx.account_id, EMAIL_STATE) - listed),
+            destroyed_ids=listed.gone,
+            pending_ids=pending,
             listing=True,
         )
-
-    async def _list_email_ids(self, ctx: SyncContext) -> list[str]:
-        limit = self._page_size_for(ctx)
-        ids: list[str] = []
-        total: int | None = None
-        while True:
-            page = await ctx.client.call(
-                "Email/query",
-                {
-                    "sort": RECEIVED_AT_ASCENDING,
-                    "position": len(ids),
-                    "limit": limit,
-                    "calculateTotal": True,
-                },
-                account_id=ctx.account_id,
-            )
-            ids.extend(page.ids)
-            total = page.total if page.total is not None else total
-            if not page.ids or (total is not None and len(ids) >= total):
-                return list(dict.fromkeys(ids))
 
     def _is_present(self, ctx: SyncContext, email_id: str) -> bool:
         item = ctx.state.get_item(ctx.account_id, EMAIL_STATE, email_id)
@@ -185,23 +172,24 @@ class MailSyncer:
         if plan.mailboxes_changed:
             mailbox_state = await self._write_mailboxes(ctx)
         ctx.reporter.start(self.data_type, len(plan.missing_ids) + len(plan.refresh_ids))
+        outcome = ItemOutcome()
         try:
             page_size = self._page_size_for(ctx)
             for start in range(0, len(plan.missing_ids), page_size):
-                await self._sync_batch(ctx, plan.missing_ids[start : start + page_size])
+                await self._sync_batch(ctx, plan.missing_ids[start : start + page_size], outcome)
             for start in range(0, len(plan.refresh_ids), page_size):
-                await self._refresh_batch(ctx, plan.refresh_ids[start : start + page_size])
+                await self._refresh_batch(ctx, plan.refresh_ids[start : start + page_size], outcome)
         finally:
             ctx.reporter.finish(self.data_type)
         with ctx.state.transaction():
             ctx.stats.deleted += ctx.state.tombstone_items(
-                ctx.account_id, EMAIL_STATE, plan.destroyed_ids
+                ctx.account_id, EMAIL_STATE, [*plan.destroyed_ids, *sorted(outcome.gone)]
             )
-            if ctx.stats.errors == 0:
-                if plan.email_state:
-                    ctx.state.set_sync_state(ctx.account_id, EMAIL_STATE, plan.email_state)
-                if mailbox_state:
-                    ctx.state.set_sync_state(ctx.account_id, MAILBOX_STATE, mailbox_state)
+            settle_pending(ctx, EMAIL_STATE, outcome, plan.pending_ids)
+            if plan.email_state:
+                ctx.state.set_sync_state(ctx.account_id, EMAIL_STATE, plan.email_state)
+            if mailbox_state:
+                ctx.state.set_sync_state(ctx.account_id, MAILBOX_STATE, mailbox_state)
         if (
             not plan.is_noop
             or not ctx.store.absolute(ctx.store.mail_index_path(ctx.account_id)).exists()
@@ -224,7 +212,9 @@ class MailSyncer:
                     ctx.store.delete_file(item.path)
                 ctx.state.purge_item(item.account_id, item.data_type, item.item_id)
 
-    async def _refresh_batch(self, ctx: SyncContext, email_ids: list[str]) -> None:
+    async def _refresh_batch(
+        self, ctx: SyncContext, email_ids: list[str], outcome: ItemOutcome
+    ) -> None:
         try:
             response = await ctx.client.call(
                 "Email/get",
@@ -232,9 +222,10 @@ class MailSyncer:
                 account_id=ctx.account_id,
             )
         except JMAPError as error:
-            ctx.record_error(describe_error(error))
+            outcome.fail_batch(ctx, email_ids, describe_error(error))
             ctx.reporter.advance(self.data_type, len(email_ids))
             return
+        outcome.gone.update(response.not_found)
         with ctx.state.transaction():
             for email in response.items:
                 assert email.id is not None
@@ -280,7 +271,9 @@ class MailSyncer:
         atomic_write_json(ctx.store.absolute(path), mailboxes)
         return response.state
 
-    async def _sync_batch(self, ctx: SyncContext, email_ids: list[str]) -> None:
+    async def _sync_batch(
+        self, ctx: SyncContext, email_ids: list[str], outcome: ItemOutcome
+    ) -> None:
         try:
             response = await ctx.client.call(
                 "Email/get",
@@ -288,20 +281,23 @@ class MailSyncer:
                 account_id=ctx.account_id,
             )
         except JMAPError as error:
-            ctx.record_error(describe_error(error))
+            outcome.fail_batch(ctx, email_ids, describe_error(error))
             ctx.reporter.advance(self.data_type, len(email_ids))
             return
+        outcome.gone.update(response.not_found)
         ctx.reporter.advance(self.data_type, len(response.not_found))
         downloaded: list[_Downloaded] = []
         async with anyio.create_task_group() as group:
             for email in response.items:
-                group.start_soon(self._download, ctx, email, downloaded)
+                group.start_soon(self._download, ctx, email, downloaded, outcome)
         with ctx.state.transaction():
             for result in downloaded:
                 self._upsert(ctx, result)
         ctx.stats.new += len(downloaded)
 
-    async def _download(self, ctx: SyncContext, email: Email, sink: list[_Downloaded]) -> None:
+    async def _download(
+        self, ctx: SyncContext, email: Email, sink: list[_Downloaded], outcome: ItemOutcome
+    ) -> None:
         assert email.id is not None
         size = 0
         try:
@@ -322,7 +318,7 @@ class MailSyncer:
                     partial(ctx.store.put_blob, ctx.account_id, data, compress=compress)
                 )
         except Exception as error:
-            ctx.record_error(describe_error(error), item_id=email.id)
+            outcome.fail_item(ctx, email.id, describe_error(error))
             ctx.reporter.advance(self.data_type)
             return
         sink.append(_Downloaded(email, sha256, path, size))

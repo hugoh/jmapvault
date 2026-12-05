@@ -31,12 +31,12 @@ async def test_full_sync_writes_blobs_index_mailboxes_items_and_state(server, de
     assert (stats.new, stats.errors, stats.bytes) == (2, 0, len(RAW_1) + len(RAW_2))
     assert len(object_files(destination)) == 2
 
-    mailboxes = json.loads((destination / "A1/mail/mailboxes.json").read_text())
+    mailboxes = json.loads((destination / "^a1/mail/mailboxes.json").read_text())
     assert {m["id"] for m in mailboxes} == {"inbox", "archive"}
     assert set(mailboxes[0]) == {"id", "name", "parentId", "role", "sortOrder"}
 
     index = [
-        json.loads(line) for line in (destination / "A1/mail/index.jsonl").read_text().splitlines()
+        json.loads(line) for line in (destination / "^a1/mail/index.jsonl").read_text().splitlines()
     ]
     assert [row["id"] for row in index] == [first.id, "e2"]
     assert index[0]["sha256"] == server.sha256_of(RAW_1)
@@ -74,7 +74,7 @@ async def test_identical_content_is_stored_once(server, destination):
         assert len(paths) == 1
 
 
-async def test_failed_download_blocks_state_and_next_run_fetches_only_the_missing(
+async def test_failed_download_is_pending_and_next_run_fetches_only_the_missing(
     server, destination
 ):
     server.add_email("A1", RAW_1)
@@ -90,10 +90,11 @@ async def test_failed_download_blocks_state_and_next_run_fetches_only_the_missin
     assert first.stats["A1/mail"].new == 2
     assert first.stats["A1/mail"].errors == 1
     with StateDB(state_db_path(destination)) as db:
-        assert db.get_sync_state("A1", "Email") is None
+        assert db.get_sync_state("A1", "Email") == server.accounts["A1"].email_state
+        assert db.pending_ids("A1", "Email") == [bad.id]
         assert db.live_item_ids("A1", "Email") == {"e1", "e3"}
         assert db.recent_runs(1)[0].exit_code == 1
-    index = (destination / "A1/mail/index.jsonl").read_text().splitlines()
+    index = (destination / "^a1/mail/index.jsonl").read_text().splitlines()
     assert len(index) == 2
 
     server.failing_blobs = set()
@@ -106,7 +107,8 @@ async def test_failed_download_blocks_state_and_next_run_fetches_only_the_missin
     with StateDB(state_db_path(destination)) as db:
         assert db.get_sync_state("A1", "Email") == server.accounts["A1"].email_state
         assert len(db.live_item_ids("A1", "Email")) == 3
-    assert len((destination / "A1/mail/index.jsonl").read_text().splitlines()) == 3
+        assert db.pending_ids("A1", "Email") == []
+    assert len((destination / "^a1/mail/index.jsonl").read_text().splitlines()) == 3
 
 
 async def test_rerun_after_success_downloads_nothing(server, destination):
@@ -150,7 +152,7 @@ async def test_query_is_paged(server, destination):
     assert report.stats["A1/mail"].new == 5
     assert server.methods_called().count("Email/query") >= 3
     assert len(object_files(destination)) == 5
-    assert len((destination / "A1/mail/index.jsonl").read_text().splitlines()) == 5
+    assert len((destination / "^a1/mail/index.jsonl").read_text().splitlines()) == 5
 
 
 async def test_email_state_is_read_before_the_query(server, destination):

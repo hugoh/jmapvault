@@ -44,3 +44,9 @@ def test_discovered_server_matches_any_recorded_server(tmp_path):
     ensure_meta(tmp_path, server="https://mail.example.com", user="a@b.c")
 
     ensure_meta(tmp_path, server=None, user="a@b.c")
+
+
+def test_meta_write_leaves_no_temp_files(tmp_path):
+    ensure_meta(tmp_path, server=None, user="a@b.c")
+
+    assert [p.name for p in (tmp_path / ".jmapvault").iterdir()] == ["meta.toml"]

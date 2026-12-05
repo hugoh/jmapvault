@@ -29,7 +29,7 @@ def seed(pim):
 
 
 def read(destination, name):
-    return json.loads((destination / f"A1/settings/{name}.json").read_text())
+    return json.loads((destination / f"^a1/settings/{name}.json").read_text())
 
 
 async def test_settings_files_are_written(pim, destination):
@@ -47,7 +47,7 @@ async def test_settings_files_are_written(pim, destination):
 async def test_unchanged_settings_are_not_rewritten(pim, destination):
     seed(pim)
     await backup(profile_for(destination))
-    paths = sorted((destination / "A1/settings").glob("*.json"))
+    paths = sorted((destination / "^a1/settings").glob("*.json"))
     mtimes = {path: path.stat().st_mtime_ns for path in paths}
 
     report = await backup(profile_for(destination))
@@ -76,9 +76,9 @@ async def test_only_advertised_parts_are_fetched(pim, destination):
     report = await backup(profile_for(destination))
 
     assert report.exit_code == 0
-    assert (destination / "A1/settings/identities.json").exists()
-    assert not (destination / "A1/settings/vacation.json").exists()
-    assert not (destination / "A1/settings/quota.json").exists()
+    assert (destination / "^a1/settings/identities.json").exists()
+    assert not (destination / "^a1/settings/vacation.json").exists()
+    assert not (destination / "^a1/settings/quota.json").exists()
     methods = pim.methods_called()
     assert "VacationResponse/get" not in methods
     assert "Quota/get" not in methods
@@ -92,9 +92,9 @@ async def test_one_failing_part_does_not_stop_the_others(pim, destination):
 
     assert report.exit_code == 1
     assert report.stats["A1/settings"].errors == 1
-    assert (destination / "A1/settings/identities.json").exists()
-    assert (destination / "A1/settings/quota.json").exists()
-    assert not (destination / "A1/settings/vacation.json").exists()
+    assert (destination / "^a1/settings/identities.json").exists()
+    assert (destination / "^a1/settings/quota.json").exists()
+    assert not (destination / "^a1/settings/vacation.json").exists()
 
 
 async def test_dry_run_writes_nothing(pim, destination):
@@ -113,7 +113,7 @@ async def test_identities_not_fetched_when_submission_not_advertised(pim, destin
     report = await backup(profile_for(destination))
 
     assert report.stats["A1/settings"].new == 2
-    assert not (destination / "A1/settings/identities.json").exists()
+    assert not (destination / "^a1/settings/identities.json").exists()
     assert "Identity/get" not in pim.methods_called()
 
 
@@ -127,8 +127,8 @@ async def test_account_with_only_vacation_is_synced(pim, destination):
     assert report.exit_code == 0
     assert report.stats["A1/settings"].new == 1
     assert read(destination, "vacation")["subject"] == "Away"
-    assert not (destination / "A1/settings/identities.json").exists()
-    assert not (destination / "A1/settings/quota.json").exists()
+    assert not (destination / "^a1/settings/identities.json").exists()
+    assert not (destination / "^a1/settings/quota.json").exists()
     methods = pim.methods_called()
     assert "Identity/get" not in methods
     assert "Quota/get" not in methods
@@ -152,4 +152,4 @@ async def test_skipped_when_no_settings_capability_is_advertised(pim, destinatio
 
     report = await backup(profile_for(destination))
 
-    assert "A1/settings" not in report.stats
+    assert "^a1/settings" not in report.stats

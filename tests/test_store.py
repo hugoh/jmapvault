@@ -5,7 +5,13 @@ from pathlib import Path
 import pytest
 
 from jmapvault import store
-from jmapvault.store import Store, atomic_write_bytes, validate_component
+from jmapvault.store import (
+    Store,
+    atomic_write_bytes,
+    decode_component,
+    encode_component,
+    validate_component,
+)
 
 
 def test_put_blob_content_addressed_and_idempotent(tmp_path: Path):
@@ -122,3 +128,33 @@ def test_delete_file_removes_and_tolerates_missing(tmp_path: Path):
 def test_delete_file_rejects_escape(tmp_path: Path):
     with pytest.raises(ValueError):
         Store(tmp_path).delete_file("../outside")
+
+
+def test_encode_component_escapes_uppercase_and_roundtrips():
+    assert encode_component("Mab-C_9") == "^mab-^c_9"
+    assert decode_component("^mab-^c_9") == "Mab-C_9"
+
+
+def test_encode_component_is_lowercase_only():
+    assert encode_component("AbCd").islower() or "^" in encode_component("AbCd")
+    assert encode_component("AbCd") == encode_component("AbCd").lower()
+
+
+def test_ids_differing_only_in_case_never_collide_case_insensitively(tmp_path: Path):
+    vault = Store(tmp_path)
+    paths = [
+        vault.contact_path("Acc", "Book", "Abc"),
+        vault.contact_path("Acc", "Book", "aBc"),
+        vault.contact_path("acc", "book", "abc"),
+        vault.sieve_path("Acc", "S1"),
+        vault.sieve_path("Acc", "s1"),
+    ]
+    assert len({path.lower() for path in paths}) == len(paths)
+    assert paths[0] == "^acc/contacts/^book/^abc.json"
+
+
+def test_decode_component_rejects_malformed():
+    with pytest.raises(ValueError):
+        decode_component("ab^")
+    with pytest.raises(ValueError):
+        decode_component("^^a")

@@ -24,6 +24,28 @@ def validate_component(value: str) -> str:
     return value
 
 
+def encode_component(value: str) -> str:
+    """Case-insensitive-filesystem-safe path form: ``A`` becomes ``^a``."""
+    validate_component(value)
+    return "".join(f"^{c.lower()}" if c.isupper() else c for c in value)
+
+
+def decode_component(value: str) -> str:
+    out: list[str] = []
+    chars = iter(value)
+    for char in chars:
+        if char != "^":
+            if char.isupper():
+                raise ValueError(f"malformed encoded component {value!r}")
+            out.append(char)
+            continue
+        following = next(chars, "")
+        if not following.isascii() or not following.isalpha() or not following.islower():
+            raise ValueError(f"malformed encoded component {value!r}")
+        out.append(following.upper())
+    return "".join(out)
+
+
 def _validate_name(value: str) -> str:
     if value in {".", ".."} or not _SAFE_NAME.fullmatch(value):
         raise ValueError(f"unsafe file name {value!r}")
@@ -46,7 +68,7 @@ def _fsync_directory(directory: Path) -> None:
         os.close(fd)
 
 
-def atomic_write_bytes(path: Path, data: bytes) -> None:
+def atomic_write_bytes(path: Path, data: bytes, *, mode: int | None = None) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
@@ -54,6 +76,8 @@ def atomic_write_bytes(path: Path, data: bytes) -> None:
             handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
+        if mode is not None:
+            os.chmod(temp_name, mode)
         os.replace(temp_name, path)
     except BaseException:
         Path(temp_name).unlink(missing_ok=True)
@@ -95,18 +119,16 @@ class Store:
         return self.destination / relpath
 
     def mail_object_path(self, account_id: str, sha256: str, *, compressed: bool) -> str:
-        validate_component(account_id)
+        account = encode_component(account_id)
         digest = validate_component(sha256)
         suffix = ".eml.zst" if compressed else ".eml"
-        return f"{account_id}/mail/objects/{digest[:2]}/{digest[2:4]}/{digest}{suffix}"
+        return f"{account}/mail/objects/{digest[:2]}/{digest[2:4]}/{digest}{suffix}"
 
     def container_index_path(self, account_id: str, area: str, name: str) -> str:
-        return (
-            f"{validate_component(account_id)}/{_validate_name(area)}/{_validate_name(name)}.json"
-        )
+        return f"{encode_component(account_id)}/{_validate_name(area)}/{_validate_name(name)}.json"
 
     def mail_index_path(self, account_id: str) -> str:
-        return f"{validate_component(account_id)}/mail/index.jsonl"
+        return f"{encode_component(account_id)}/mail/index.jsonl"
 
     def contact_path(
         self, account_id: str, address_book_id: str, contact_id: str, *, suffix: str = ".json"
@@ -119,17 +141,17 @@ class Store:
         return self._object_path(account_id, "calendars", calendar_id, event_id, suffix)
 
     def sieve_path(self, account_id: str, script_id: str) -> str:
-        return f"{validate_component(account_id)}/sieve/{validate_component(script_id)}.sieve"
+        return f"{encode_component(account_id)}/sieve/{encode_component(script_id)}.sieve"
 
     def settings_path(self, account_id: str, name: str) -> str:
-        return f"{validate_component(account_id)}/settings/{validate_component(name)}.json"
+        return f"{encode_component(account_id)}/settings/{encode_component(name)}.json"
 
     def _object_path(
         self, account_id: str, area: str, container_id: str, object_id: str, suffix: str
     ) -> str:
         return (
-            f"{validate_component(account_id)}/{area}/{validate_component(container_id)}/"
-            f"{validate_component(object_id)}{_validate_name(suffix)}"
+            f"{encode_component(account_id)}/{area}/{encode_component(container_id)}/"
+            f"{encode_component(object_id)}{_validate_name(suffix)}"
         )
 
     def put_blob(self, account_id: str, data: bytes, *, compress: bool) -> tuple[str, str]:

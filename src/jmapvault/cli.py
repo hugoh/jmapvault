@@ -1,3 +1,5 @@
+import logging
+import sqlite3
 import sys
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
@@ -82,6 +84,11 @@ def _fail(message: str) -> typer.Exit:
     return typer.Exit(ExitCode.FATAL)
 
 
+def _fail_unexpected(error: Exception) -> typer.Exit:
+    logging.getLogger(__name__).debug("unexpected failure", exc_info=error)
+    return _fail(str(error))
+
+
 @app.command()
 def discover(
     ctx: typer.Context,
@@ -163,6 +170,8 @@ def _backup_profile(
             ensure_meta(profile.destination, server=profile.server, user=profile.user)
         with reporter:
             report = _connect_and_run(profile, run)
+    except (OSError, sqlite3.Error) as error:
+        raise _fail_unexpected(error) from error
     except JmapvaultError as error:
         raise _fail(str(error)) from error
     report_path = None if dry_run else run_report_path(profile.destination, report.started_at)
@@ -192,8 +201,11 @@ def status(ctx: typer.Context) -> None:
     if not db_path.exists():
         console.print("No runs recorded yet.")
         return
-    with StateDB(db_path) as db:
-        render_status(db, console)
+    try:
+        with StateDB(db_path) as db:
+            render_status(db, console)
+    except (OSError, sqlite3.Error) as error:
+        raise _fail_unexpected(error) from error
 
 
 @app.command()
@@ -206,6 +218,8 @@ def verify(
     profile = _load_profile(_options(ctx))
     try:
         report = verify_backup(profile.destination, deep=deep)
+    except (OSError, sqlite3.Error) as error:
+        raise _fail_unexpected(error) from error
     except JmapvaultError as error:
         raise _fail(str(error)) from error
     if as_json:
@@ -250,6 +264,8 @@ def init(
             store_secret(profile, secret)
         config.profiles[name] = profile
         save_config(config, options.config_path)
+    except (OSError, sqlite3.Error) as error:
+        raise _fail_unexpected(error) from error
     except JmapvaultError as error:
         raise _fail(str(error)) from error
     typer.echo(f"Profile {name!r} saved to {options.config_path}")

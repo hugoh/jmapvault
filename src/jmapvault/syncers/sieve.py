@@ -6,6 +6,7 @@ from jmap.core.errors import JMAPError
 from jmap.models.sieve import SieveScript
 
 from jmapvault.engine import Plan, SyncContext, describe_error
+from jmapvault.retry import download_blob
 from jmapvault.store import json_bytes, write_bytes_if_changed
 from jmapvault.syncers.retire import live_items_among, purge_expired, trash_files
 
@@ -86,7 +87,9 @@ class SieveSyncer:
             if script.blob_id is None:
                 raise ValueError("script has no blobId")
             async with ctx.limiter:
-                data = await ctx.client.download(
+                data = await download_blob(
+                    ctx.client,
+                    ctx.profile.retries,
                     script.blob_id,
                     name=f"{script.id}.sieve",
                     content_type="application/sieve",

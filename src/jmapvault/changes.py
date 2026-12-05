@@ -17,8 +17,10 @@ class ResyncRequired(JmapvaultError):
 class ChangeSet:
     """Net effect of one or more ``/changes`` pages, in server order.
 
-    An id created and destroyed inside the window cancels out, an updated id that
-    is also new stays "created", and an updated id that was destroyed is "destroyed".
+    The latest page wins: an id created then updated stays "created", one destroyed
+    after being created or updated is "destroyed" (it may already be stored from a
+    listing beyond the stored state; tombstoning an unknown id is a no-op), and one
+    created or updated after being destroyed is live again.
     """
 
     new_state: str
@@ -30,14 +32,16 @@ class ChangeSet:
         self, created: list[str], updated: list[str], destroyed: list[str], new_state: str
     ) -> None:
         self.new_state = new_state
-        self.created.update(dict.fromkeys(created))
+        for item_id in created:
+            self.destroyed.pop(item_id, None)
+            self.updated.pop(item_id, None)
+            self.created[item_id] = None
         for item_id in updated:
-            if item_id not in self.created and item_id not in self.destroyed:
+            self.destroyed.pop(item_id, None)
+            if item_id not in self.created:
                 self.updated[item_id] = None
         for item_id in destroyed:
-            if item_id in self.created:
-                del self.created[item_id]
-                continue
+            self.created.pop(item_id, None)
             self.updated.pop(item_id, None)
             self.destroyed[item_id] = None
 

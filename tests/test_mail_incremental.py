@@ -3,6 +3,7 @@ import json
 import pytest
 
 from jmapvault.state import StateDB, state_db_path
+from jmapvault.store import encode_component
 from tests.mail_helpers import (
     RAW_1,
     RAW_2,
@@ -18,7 +19,7 @@ pytestmark = pytest.mark.anyio
 
 
 def index_rows(destination, account="A1"):
-    text = (destination / account / "mail" / "index.jsonl").read_text()
+    text = (destination / encode_component(account) / "mail" / "index.jsonl").read_text()
     return [json.loads(line) for line in text.splitlines()]
 
 
@@ -226,7 +227,7 @@ async def test_new_mailbox_rewrites_mailboxes_json(server, destination):
 
     await backup(profile)
 
-    mailboxes = json.loads((destination / "A1/mail/mailboxes.json").read_text())
+    mailboxes = json.loads((destination / "^a1/mail/mailboxes.json").read_text())
     assert "work" in {m["id"] for m in mailboxes}
     with StateDB(state_db_path(destination)) as db:
         assert db.get_sync_state("A1", "Mailbox") == server.accounts["A1"].mailbox_state
@@ -293,11 +294,12 @@ async def test_dry_run_reports_tombstones_that_would_be_purged(server, destinati
     assert item(destination, "e1") is not None
 
 
-async def test_error_during_incremental_apply_keeps_state_and_next_run_retries(server, destination):
+async def test_error_during_incremental_apply_advances_state_and_next_run_retries(
+    server, destination
+):
     server.add_email("A1", RAW_1)
     profile = make_profile(destination)
     await backup(profile)
-    before = email_state(destination)
     good = server.add_email("A1", RAW_2)
     bad = server.add_email("A1", RAW_3)
     server.failing_blobs = {bad.blob_id}
@@ -305,8 +307,9 @@ async def test_error_during_incremental_apply_keeps_state_and_next_run_retries(s
     first = await backup(profile)
 
     assert first.exit_code == 1
-    assert email_state(destination) == before
+    assert email_state(destination) == server.accounts["A1"].email_state
     assert item(destination, good.id) is not None
+    assert first.stats["A1/mail"].pending == 1
 
     server.failing_blobs = set()
     server.downloads.clear()
@@ -318,18 +321,18 @@ async def test_error_during_incremental_apply_keeps_state_and_next_run_retries(s
     assert len(object_files(destination)) == 3
 
 
-async def test_failed_meta_refresh_does_not_advance_state(server, destination):
+async def test_failed_meta_refresh_is_pending_and_retried(server, destination):
     server.add_email("A1", RAW_1)
     profile = make_profile(destination)
     await backup(profile)
-    before = email_state(destination)
     server.set_keywords("A1", "e1", ["$seen"])
     server.api_failures = {"Email/get": "serverFail"}
 
     report = await backup(profile)
 
     assert report.exit_code == 1
-    assert email_state(destination) == before
+    assert email_state(destination) == server.accounts["A1"].email_state
+    assert item(destination, "e1").meta["keywords"] == {}
     server.api_failures = {}
     await backup(profile)
     assert item(destination, "e1").meta["keywords"] == {"$seen": True}

@@ -207,3 +207,35 @@ def test_unknown_properties_are_skipped():
 def test_long_lines_are_folded_in_output():
     text = jscontact_to_vcard({"name": {"full": "Ada"}, "notes": {"n": {"note": "x" * 300}}})
     assert all(len(part.encode()) <= 75 for part in text.split("\r\n"))
+
+
+def test_uri_values_cannot_inject_lines():
+    card = {
+        "uid": "u\r\nFN:evil",
+        "kind": "individual\nX-EVIL:1",
+        "members": {"m\r1\nX:2": True},
+        "links": {"l": {"uri": "http://x/\r\nNOTE:injected"}},
+        "phones": {"p": {"number": "tel:+1\r\nNOTE:injected"}},
+    }
+
+    result = lines(card)
+
+    assert not any(line.startswith(("FN:evil", "X-EVIL", "NOTE:", "X:")) for line in result)
+    assert not any("\r" in line or "\n" in line for line in result)
+    assert "UID:uFN:evil" in result
+
+
+def test_control_characters_are_dropped_from_uri_values():
+    result = lines({"links": {"l": {"uri": "http://x/\x00a\x1fb\x7f"}}})
+
+    assert "URL:http://x/ab" in result
+
+
+def test_rev_handles_fractional_seconds_and_offsets():
+    assert "REV:20260102T030405Z" in lines({"updated": "2026-01-02T03:04:05.123Z"})
+    assert "REV:20260102T030405Z" in lines({"updated": "2026-01-02T04:04:05+01:00"})
+    assert not any(line.startswith("REV") for line in lines({"updated": "garbage"}))
+
+
+def test_text_values_drop_control_characters_other_than_newlines():
+    assert escape_text("a\x00b\x1bc\x7fd\te") == "abcd\te"

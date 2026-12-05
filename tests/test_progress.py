@@ -28,13 +28,13 @@ def lines(caplog):
 def test_log_reporter_logs_on_each_ten_percent_and_at_finish(lines):
     clock = Clock()
     reporter = LogReporter(interval=30, clock=clock)
-    reporter.start("A1/mail", 100)
+    reporter.start("^a1/mail", 100)
     for _ in range(25):
-        reporter.advance("A1/mail", 1, bytes=10)
-    reporter.finish("A1/mail")
+        reporter.advance("^a1/mail", 1, bytes=10)
+    reporter.finish("^a1/mail")
 
     out = lines()
-    assert any("A1/mail" in line and "10/100" in line for line in out)
+    assert any("^a1/mail" in line and "10/100" in line for line in out)
     assert any("20/100" in line for line in out)
     assert not any("11/100" in line for line in out)
     assert "25/100" in out[-1] and "250 B" in out[-1]
@@ -77,12 +77,12 @@ def test_rich_reporter_renders_description_counts_and_bytes():
     out = io.StringIO()
     console = Console(file=out, force_terminal=True, width=140, color_system=None)
     with RichReporter(console) as reporter:
-        reporter.start("A1/mail", 4)
-        reporter.advance("A1/mail", 2, bytes=2048)
-        reporter.finish("A1/mail")
+        reporter.start("^a1/mail", 4)
+        reporter.advance("^a1/mail", 2, bytes=2048)
+        reporter.finish("^a1/mail")
 
     text = out.getvalue()
-    assert "A1/mail" in text
+    assert "^a1/mail" in text
     assert "4/4" in text
     assert "2.0 KiB" in text
 

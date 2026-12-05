@@ -14,7 +14,7 @@ from jmapvault.exit_codes import ExitCode
 from jmapvault.lock import LOCK_FILE
 from jmapvault.meta import META_DIR
 from jmapvault.state import Item, StateDB, state_db_path
-from jmapvault.store import TRASH_DIR, Store
+from jmapvault.store import TRASH_DIR, Store, decode_component
 from jmapvault.syncers.retire import item_files
 
 EMAIL = "Email"
@@ -186,7 +186,7 @@ class _Verifier:
         for account_dir in sorted(self._account_dirs()):
             for area in DATA_AREAS:
                 for file in self._files(account_dir / area):
-                    self._classify_file(account_dir.name, file, referenced)
+                    self._classify_file(_account_id(account_dir.name), file, referenced)
 
     def _account_dirs(self) -> Iterator[Path]:
         for entry in self.destination.iterdir():
@@ -223,6 +223,13 @@ class _Verifier:
                 "file is not referenced by state.db",
                 path=relpath,
             )
+
+
+def _account_id(directory_name: str) -> str:
+    try:
+        return decode_component(directory_name)
+    except ValueError:
+        return directory_name
 
 
 def _differing(listed: dict[str, str | None], expected: dict[str, str | None]) -> int:
