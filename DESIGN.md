@@ -519,6 +519,17 @@ Exit codes: `0` success, `1` completed with item errors, `2` fatal
   the next run retries them first.
 - Per-type failures (`/changes` or `/query` method error) stop that type,
   not the run, and leave its state unchanged.
+- Authentication failures are fatal. A 401 on an API call or blob download
+  (jmaplib `AuthenticationError`) or a refused OAuth refresh
+  (`CredentialError`) becomes `AuthenticationFailed`, which every per-item
+  and per-type handler re-raises instead of recording. Task groups unwrap
+  it from the `ExceptionGroup` and cancel sibling downloads (in-flight
+  temp files are removed). `run_backup` records one error entry, skips the
+  remaining types, adds nothing to `pending`, leaves the type's sync state
+  alone, still finishes the run record (exit code 2), writes the run
+  report and releases the lock. The CLI exits 2 with a hint to run
+  `jmapvault auth login` or `auth set`; `--all-profiles` goes on with the
+  next profile.
 - Concurrency: one task group per run; blob downloads and `/get` batches are
   bounded by a limiter sized from config and `maxConcurrentRequests`.
 - A lock file in `.jmapvault/` prevents overlapping scheduled runs.

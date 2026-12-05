@@ -4,6 +4,7 @@ from typing import Any
 from jmap.core.errors import JMAPError
 
 from jmapvault.engine import Plan, SyncContext, describe_error
+from jmapvault.errors import reraise_if_authentication_failure
 from jmapvault.store import json_bytes, write_bytes_if_changed
 
 SUBMISSION = "urn:ietf:params:jmap:submission"
@@ -38,6 +39,7 @@ class SettingsSyncer:
             try:
                 response = await ctx.client.call(method, {"ids": None}, account_id=ctx.account_id)
             except JMAPError as error:
+                reraise_if_authentication_failure(error)
                 ctx.record_error(f"{method}: {describe_error(error)}")
                 continue
             rows = sorted((item.to_wire() for item in response.items), key=_row_id)

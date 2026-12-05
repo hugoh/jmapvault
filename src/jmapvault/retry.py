@@ -70,6 +70,9 @@ class DownloadedBlob:
     size: int
     compressed: bool
 
+    def discard(self) -> None:
+        self.path.unlink(missing_ok=True)
+
 
 async def download_blob(
     client: AsyncJMAPClient,

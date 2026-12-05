@@ -5,7 +5,7 @@ from jmap.core.errors import JMAPError
 from jmap.models.sieve import SieveScript
 
 from jmapvault.engine import Plan, SyncContext, describe_error
-from jmapvault.errors import JmapvaultError
+from jmapvault.errors import JmapvaultError, reraise_if_authentication_failure
 from jmapvault.retry import download_blob_to
 from jmapvault.store import json_bytes, write_bytes_if_changed
 from jmapvault.syncers.retire import live_items_among, purge_expired, trash_files
@@ -97,8 +97,13 @@ class SieveSyncer:
                     directory=ctx.store.temp_dir(ctx.account_id, "sieve"),
                 )
             path = ctx.store.sieve_path(ctx.account_id, script.id)
-            ctx.store.replace_file(blob.path, path)
+            try:
+                ctx.store.replace_file(blob.path, path)
+            except BaseException:
+                blob.discard()
+                raise
         except (JMAPError, JmapvaultError, ValueError, OSError) as error:
+            reraise_if_authentication_failure(error)
             ctx.record_error(describe_error(error), item_id=script.id)
             return
         existing = ctx.state.get_item(ctx.account_id, SCRIPT_STATE, script.id)

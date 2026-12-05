@@ -16,6 +16,7 @@ from jmap.core.errors import JMAPError
 
 from jmapvault.changes import ChangeSet, ResyncRequired, collect_changes
 from jmapvault.engine import Plan, SyncContext, describe_error
+from jmapvault.errors import reraise_if_authentication_failure
 from jmapvault.state import Item
 from jmapvault.store import json_bytes, write_bytes_if_changed
 from jmapvault.syncers.consistency import ItemOutcome, list_everything, settle_pending
@@ -231,6 +232,7 @@ class ObjectSyncer:
                 f"{self.container_type}/get", {"ids": None}, account_id=ctx.account_id
             )
         except JMAPError as error:
+            reraise_if_authentication_failure(error)
             ctx.record_error(describe_error(error))
             return None
         containers = sorted((c.to_wire() for c in response.items), key=lambda c: c["id"])
@@ -247,6 +249,7 @@ class ObjectSyncer:
                 f"{self.object_type}/get", {"ids": object_ids}, account_id=ctx.account_id
             )
         except JMAPError as error:
+            reraise_if_authentication_failure(error)
             outcome.fail_batch(ctx, object_ids, describe_error(error))
             ctx.reporter.advance(self.data_type, len(object_ids))
             return

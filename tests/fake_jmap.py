@@ -11,8 +11,10 @@ Usage:
 The server serves the session document, ``/jmap/api`` (dispatching on each
 method name in ``methodCalls``) and the blob download URL. Mutable fields let
 tests inject faults: ``failing_blobs`` makes a download return 404 and
-``api_failures`` maps a method name to a method error type. ``api_calls`` and
-``downloads`` record what was requested.
+``api_failures`` maps a method name to a method error type. ``unauthorized_blobs``
+answers 401 for those downloads and ``reject_after`` maps a method name to the number
+of calls served before it answers 401 (``www_authenticate`` is the challenge sent).
+``api_calls`` and ``downloads``` record what was requested.
 """
 
 import hashlib
@@ -96,6 +98,10 @@ class FakeJMAPServer:
         self.add_account("A2", "shared@example.com", {MAIL: {}}, is_personal=False)
         self.failing_blobs: set[str] = set()
         self.api_failures: dict[str, str] = {}
+        self.unauthorized_blobs: set[str] = set()
+        self.reject_after: dict[str, int] = {}
+        self.rejected: list[str] = []
+        self.www_authenticate = 'Basic realm="jmap"'
         self.api_calls: list[tuple[str, dict[str, Any]]] = []
         self.downloads: list[str] = []
         self._counter = 0
@@ -226,6 +232,8 @@ class FakeJMAPServer:
         assert match
         blob_id = match["blob"]
         self.downloads.append(blob_id)
+        if blob_id in self.unauthorized_blobs:
+            return self._unauthorized()
         if blob_id in self.failing_blobs:
             return httpx.Response(404, text="gone")
         account = self.accounts[match["account"]]
@@ -234,8 +242,17 @@ class FakeJMAPServer:
                 return httpx.Response(200, content=email.raw)
         return httpx.Response(404, text="no such blob")
 
+    def _unauthorized(self) -> httpx.Response:
+        return httpx.Response(401, headers={"WWW-Authenticate": self.www_authenticate})
+
     def _api_response(self, request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content)
+        for name, _arguments, _call_id in body["methodCalls"]:
+            if name in self.reject_after:
+                if self.reject_after[name] <= 0:
+                    self.rejected.append(name)
+                    return self._unauthorized()
+                self.reject_after[name] -= 1
         responses = [self._dispatch(call) for call in body["methodCalls"]]
         return httpx.Response(200, json={"methodResponses": responses, "sessionState": "s1"})
 

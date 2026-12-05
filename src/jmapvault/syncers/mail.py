@@ -9,6 +9,7 @@ from jmap.models.mail.objects import Email
 
 from jmapvault.changes import ChangeSet, ResyncRequired, collect_changes
 from jmapvault.engine import Plan, SyncContext, describe_error
+from jmapvault.errors import AuthenticationFailed, reraise_if_authentication_failure
 from jmapvault.retry import download_blob_to
 from jmapvault.state import Item
 from jmapvault.store import atomic_write_json, atomic_write_jsonl
@@ -222,6 +223,7 @@ class MailSyncer:
                 account_id=ctx.account_id,
             )
         except JMAPError as error:
+            reraise_if_authentication_failure(error)
             outcome.fail_batch(ctx, email_ids, describe_error(error))
             ctx.reporter.advance(self.data_type, len(email_ids))
             return
@@ -281,15 +283,19 @@ class MailSyncer:
                 account_id=ctx.account_id,
             )
         except JMAPError as error:
+            reraise_if_authentication_failure(error)
             outcome.fail_batch(ctx, email_ids, describe_error(error))
             ctx.reporter.advance(self.data_type, len(email_ids))
             return
         outcome.gone.update(response.not_found)
         ctx.reporter.advance(self.data_type, len(response.not_found))
         downloaded: list[_Downloaded] = []
-        async with anyio.create_task_group() as group:
-            for email in response.items:
-                group.start_soon(self._download, ctx, email, downloaded, outcome)
+        try:
+            async with anyio.create_task_group() as group:
+                for email in response.items:
+                    group.start_soon(self._download, ctx, email, downloaded, outcome)
+        except* AuthenticationFailed as failures:
+            raise failures.exceptions[0] from None
         with ctx.state.transaction():
             for result in downloaded:
                 self._upsert(ctx, result)
@@ -302,6 +308,7 @@ class MailSyncer:
         size = 0
         try:
             async with ctx.limiter:
+                await anyio.lowlevel.checkpoint()
                 if email.blob_id is None:
                     raise ValueError("email has no blobId")
                 compress = ctx.profile.mail.compress == "zstd"
@@ -316,16 +323,21 @@ class MailSyncer:
                     compress=compress,
                 )
                 size = blob.size
-                path = await to_thread.run_sync(
-                    partial(
-                        ctx.store.put_blob_file,
-                        ctx.account_id,
-                        blob.path,
-                        blob.sha256,
-                        compressed=blob.compressed,
+                try:
+                    path = await to_thread.run_sync(
+                        partial(
+                            ctx.store.put_blob_file,
+                            ctx.account_id,
+                            blob.path,
+                            blob.sha256,
+                            compressed=blob.compressed,
+                        )
                     )
-                )
+                except BaseException:
+                    blob.discard()
+                    raise
         except Exception as error:
+            reraise_if_authentication_failure(error)
             outcome.fail_item(ctx, email.id, describe_error(error))
             ctx.reporter.advance(self.data_type)
             return

@@ -11,6 +11,7 @@ from jmap.core.ids import Id
 from jmap.core.session import CORE_URN, Session
 
 from jmapvault.config import ProfileConfig
+from jmapvault.errors import AuthenticationFailed, authentication_failure
 from jmapvault.exit_codes import ExitCode
 from jmapvault.lock import run_lock
 from jmapvault.runreport import ErrorEntry, RunReport, TypeStats, write_run_report
@@ -203,6 +204,7 @@ async def _execute(
         for syncer in selected
         for account_id in _accounts_for(syncer, profile, session, known_accounts)
     ]
+    fatal = False
     several_accounts = len({account_id for _, account_id in planned}) > 1
     for syncer, account_id in planned:
         type_stats = TypeStats()
@@ -221,12 +223,19 @@ async def _execute(
             dry_run=dry_run,
             stats=type_stats,
         )
-        await _run_syncer(syncer, ctx)
+        try:
+            await _run_syncer(syncer, ctx)
+        except AuthenticationFailed:
+            fatal = True
+            break
+    exit_code = ExitCode.PARTIAL if errors else ExitCode.OK
+    if fatal:
+        exit_code = ExitCode.FATAL
     return RunReport(
         started_at=started_at,
         finished_at=utc_now(),
         dry_run=dry_run,
-        exit_code=ExitCode.PARTIAL if errors else ExitCode.OK,
+        exit_code=exit_code,
         stats=stats,
         errors=errors,
         plan=plan_lines,
@@ -243,8 +252,12 @@ async def _run_syncer(syncer: Syncer, ctx: SyncContext) -> None:
         else:
             await syncer.apply(ctx, plan)
     except Exception as error:
-        ctx.record_error(describe_error(error))
-    ctx.stats.duration = time.monotonic() - began
+        failure = authentication_failure(error)
+        ctx.record_error(str(failure) if failure else describe_error(error))
+        if failure:
+            raise failure from error
+    finally:
+        ctx.stats.duration = time.monotonic() - began
 
 
 def _resolve_accounts(profile: ProfileConfig, session: Session) -> tuple[list[Id], list[Id]]:

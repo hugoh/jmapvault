@@ -666,3 +666,14 @@ def test_all_profiles_continues_after_an_os_error(configured, tmp_path, destinat
     assert result.exit_code == ExitCode.FATAL
     assert "error:" in result.output
     assert len(list((destination / "^a1" / "mail" / "objects").rglob("*.eml"))) == 1
+
+
+def test_backup_with_a_rejected_credential_exits_2_with_the_hint(configured, destination, server):
+    server.add_email("A1", RAW_1)
+    server.unauthorized_blobs = {"b1"}
+
+    result = invoke(configured, "backup", "--progress", "none")
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "jmapvault auth" in result.output
+    assert not list(destination.rglob(".dl-*"))
