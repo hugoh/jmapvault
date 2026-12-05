@@ -1,0 +1,331 @@
+# jmapvault — Design
+
+Back up email, contacts, calendars, Sieve scripts and account settings from a
+JMAP server into a plain, incremental, relocatable directory tree.
+
+Command: `jmapvault` (short alias `jvault`). License: AGPL-3.0 (inherited from
+`jmaplib`).
+
+## Goals
+
+- Run unattended (cron, systemd timer, launchd) with useful output: live
+  progress with ETA on a TTY, periodic log lines otherwise.
+- Incremental: after the first run, only fetch what changed.
+- Relocatable: the backup state lives inside the backup directory.
+- Play well with restic / borg / kopia: write immutable, one-item-per-file
+  data so external tools handle dedup, compression, encryption and history.
+- Resilient: retries with exponential backoff; one failure never aborts the
+  run; errors are summarized at the end and reflected in the exit code.
+- Transparent: `discover`, `--dry-run`, `status` and `verify` let the user see
+  what is supported, what would change, and what was done.
+
+## Non-goals (v1)
+
+- Two-way sync. The server is the source of truth; we never write to it.
+- Restore. The native JSON formats are kept so restore can be added later.
+- Our own dedup / encryption / snapshot history. Delegate to restic or borg.
+
+## Architecture
+
+```text
+cli (Typer)
+ └── commands: init, discover, backup, status, verify
+      ├── config      pydantic-settings + TOML, credential resolution
+      ├── session     jmaplib AsyncJMAPClient, capability discovery
+      ├── engine      orchestrates per-type syncers, concurrency, errors
+      │    └── syncers  mail, contacts, calendars, sieve, settings
+      ├── store       on-disk layout, atomic writes, content addressing
+      ├── state       SQLite state database
+      └── report      progress (rich), logging, run summary, exit code
+```
+
+Each syncer implements the same interface:
+
+```python
+class Syncer(Protocol):
+    data_type: str                      # "mail", "contacts", ...
+    capability: str                     # JMAP capability URI it needs
+    async def plan(self, ctx) -> Plan   # read-only: compute changes
+    async def apply(self, ctx, plan) -> None
+```
+
+`--dry-run` runs `plan()` only and prints it. `plan()` only calls JMAP
+`/get`, `/query` and `/changes` methods, which do not modify anything.
+
+## Library choices
+
+| Concern | Library | Notes |
+|---|---|---|
+| JMAP | `jmaplib` (import `jmap`), pinned | Async client, discovery, `/changes`, blobs, OAuth2. Calendars need `experimental=True`. |
+| CLI | `typer` | |
+| Progress | `rich.progress` | Falls back to log lines when stdout is not a TTY. |
+| Logging | stdlib `logging` + `rich.logging.RichHandler`; `--log-format json` for scheduled runs | |
+| Retries | `stamina` | Exponential backoff with jitter on network errors, 429 and 5xx. |
+| Concurrency | `anyio` task groups + `CapacityLimiter` | |
+| Config | `pydantic-settings`, `tomllib` | Env var overrides (`JMAPVAULT_*`). |
+| Secrets | `keyring`, `password_command`, env var | |
+| iCalendar export | `icalendar` | |
+| vCard export | in-house JSContact → vCard 4 mapping (RFC 9555) | Narrow scope; add a library if one emerges. |
+| Compression | `zstandard` (optional) | |
+| Dev | `uv`, `ruff`, `pytest`, `pytest-asyncio`/anyio plugin, `respx`, Stalwart in Docker | |
+
+`jmaplib` is wrapped behind a thin `session` module so a version bump or a
+library swap touches one place.
+
+## Configuration
+
+User config: `~/.config/jmapvault/config.toml` (XDG; platform dir on macOS).
+
+```toml
+[profiles.personal]
+server = "https://mail.example.com"     # or omit and use discovery from `user`
+user = "alice@example.com"
+auth = "basic"                            # basic | bearer | oauth2
+password_command = "op read op://Personal/jmap/app-password"
+# or: credential = "keyring"  (service "jmapvault", username = user)
+destination = "/srv/backup/mail-alice"
+types = ["mail", "contacts", "calendars", "sieve", "settings"]
+accounts = "primary"                      # primary | all | ["accountId", ...]
+allow_delete = false
+delete_grace_days = 30
+concurrency = 8
+
+[profiles.personal.mail]
+compress = "none"                         # none | zstd
+exports = []                              # ["maildir"] later
+
+[profiles.personal.contacts]
+exports = ["vcard"]
+
+[profiles.personal.calendars]
+exports = ["ics"]
+```
+
+Credential resolution order: `JMAPVAULT_PASSWORD` / `JMAPVAULT_TOKEN` env var →
+`password_command` → keyring. Secrets are never written to the backup
+directory or logs. OAuth2 refresh tokens are stored in the keyring.
+
+The backup directory carries a small `.jmapvault/meta.toml` (server URL, user,
+account ids, format version, created-at) so a moved backup can be identified
+and an accidental cross-profile write is refused.
+
+## Accounts
+
+A JMAP session can expose several accounts (the user's own plus shared ones).
+Everything — layout, state tables, progress — is keyed by `accountId` from the
+start. `accounts = "primary"` is the default; `all` or an explicit list
+enables shared accounts.
+
+Multiple servers or users are handled as multiple profiles, each with its own
+destination. `jmapvault backup` runs one profile; `--all-profiles` runs each in
+sequence. This keeps one backup root = one credential = one session, which is
+simple to reason about and to restore.
+
+## On-disk layout
+
+```text
+<destination>/
+  .jmapvault/
+    meta.toml
+    state.db                 # SQLite, WAL mode
+    runs/2026-12-05T10-00-00Z.json
+    lock                     # prevents concurrent runs
+  <accountId>/
+    mail/
+      objects/ab/cd/<sha256>.eml[.zst]
+      mailboxes.json         # mailbox tree: id, name, parentId, role
+      index.jsonl            # one line per email; rebuilt from state.db
+    contacts/
+      <addressBookId>/<contactId>.json
+      <addressBookId>/<contactId>.vcf       # if export enabled
+      addressbooks.json
+    calendars/
+      <calendarId>/<eventId>.json
+      <calendarId>/<eventId>.ics            # if export enabled
+      calendars.json
+    sieve/
+      <name>.sieve
+      scripts.json           # ids, names, which one is active
+    settings/
+      identities.json
+      vacation.json
+      quota.json
+    .trash/                  # tombstoned items when allow_delete = false
+```
+
+All writes go to a temp file in the same directory, `fsync`, then `rename`.
+
+### Email: content-addressed eml store
+
+- The raw RFC 5322 message (from the email's `blobId`) is stored once under
+  its SHA-256. JMAP messages are immutable, so the file never changes.
+- An email in several mailboxes is stored once; mailbox membership and
+  keywords live in `state.db` and `index.jsonl`.
+- Identical messages across accounts dedup naturally.
+- `index.jsonl` (id, sha256, mailboxIds, keywords, receivedAt, size, subject,
+  from) is a human/grep-friendly mirror of the state DB, rewritten atomically
+  at the end of each run, so the backup is usable without our tool.
+- Optional per-file zstd. Leave off when the directory is backed up by
+  restic/borg (they compress, and uncompressed files dedup better).
+- A Maildir/mbox export can be generated from the store later.
+
+### Contacts and calendars
+
+Native JSContact / JSCalendar JSON per object is the source of truth
+(lossless, restorable via JMAP). vCard / iCalendar files are derived
+exports, regenerated when the object changes.
+
+## State
+
+SQLite at `.jmapvault/state.db`. Chosen because it is a single file that moves
+with the data, gives atomic transactions, and is queryable for `status`.
+
+```sql
+CREATE TABLE sync_state (
+  account_id TEXT, data_type TEXT,     -- e.g. "Email", "Mailbox", "ContactCard"
+  state TEXT,                          -- JMAP state string
+  updated_at TEXT,
+  PRIMARY KEY (account_id, data_type)
+);
+
+CREATE TABLE items (
+  account_id TEXT, data_type TEXT, item_id TEXT,
+  path TEXT,                           -- relative to destination
+  sha256 TEXT,
+  meta TEXT,                           -- JSON: mailboxIds, keywords, etc.
+  first_seen TEXT, last_seen TEXT,
+  deleted_at TEXT,                     -- tombstone; NULL when live
+  PRIMARY KEY (account_id, data_type, item_id)
+);
+
+CREATE TABLE runs (
+  id INTEGER PRIMARY KEY, started_at TEXT, finished_at TEXT,
+  dry_run INTEGER, exit_code INTEGER,
+  stats TEXT,                          -- JSON counts per type
+  errors TEXT                          -- JSON list
+);
+```
+
+Schema migrations are versioned (`PRAGMA user_version`).
+
+Commit discipline: a type's `sync_state.state` is only advanced after all
+items from that `/changes` response are durably written. A crash mid-run
+therefore replays at most one batch, and writes are idempotent (content
+addressing, upserts).
+
+## Sync algorithm
+
+Per account, per data type:
+
+1. No stored state → **full sync**: `/query` (paged) for all ids, `/get` in
+   batches, write, record the `state` returned by the first `/get`.
+2. Stored state → **incremental**: `/changes(sinceState)` until
+   `hasMoreChanges` is false.
+   - `created` → fetch and write.
+   - `updated` → for email, update `meta` only (content is immutable); for
+     other types, rewrite the JSON and exports.
+   - `destroyed` → tombstone (`deleted_at`). With `allow_delete = true`,
+     remove files once the tombstone is older than `delete_grace_days`;
+     otherwise move them to `.trash/`.
+3. `cannotCalculateChanges` (`ResyncRequiredError` in jmaplib) → **resync**:
+   list all ids, diff with `items`, fetch missing, tombstone vanished. Never
+   re-download content already present (match by id, then by sha256).
+
+Mailboxes, address books and calendars (containers) are synced before their
+items. Email blobs are downloaded concurrently, bounded by `concurrency`.
+
+This mirrors IMAP CONDSTORE/QRESYNC and mbsync's journal, but JMAP's
+`/changes` does the hard part server-side.
+
+## Discovery
+
+`jmapvault discover` connects, reads the session and prints each capability
+with its backup status:
+
+| Capability | Status |
+|---|---|
+| `urn:ietf:params:jmap:mail` | supported |
+| `urn:ietf:params:jmap:contacts` | supported |
+| `urn:ietf:params:jmap:calendars` | supported (beta) |
+| `urn:ietf:params:jmap:sieve` | supported |
+| `urn:ietf:params:jmap:submission` | supported (identities) |
+| `urn:ietf:params:jmap:vacationresponse` | supported |
+| `urn:ietf:params:jmap:quota` | supported (informational) |
+| `urn:ietf:params:jmap:filenode` | not supported |
+| `urn:ietf:params:jmap:websocket` and others | not applicable |
+| unknown URIs | not supported (listed) |
+
+It also lists accounts (name, personal/shared, read-only) and the
+server's limits (`maxObjectsInGet`, `maxConcurrentRequests`, upload/download
+sizes), which seed the batch size and concurrency defaults.
+
+## Commands
+
+```text
+jmapvault init [--profile NAME]        # interactive or flags; stores secret; creates .jmapvault/
+jmapvault auth test|set [--profile]    # verify or update credentials
+jmapvault discover [--profile]
+jmapvault backup [--profile|--all-profiles] [--only TYPES] [--dry-run]
+                 [--concurrency N] [--log-format text|json]
+jmapvault status [--profile]           # last runs, counts, states, tombstones, errors
+jmapvault verify [--profile] [--deep]  # state vs files; --deep re-hashes content
+```
+
+Exit codes: `0` success, `1` completed with item errors, `2` fatal
+(config, auth, lock held, server unreachable after retries).
+
+## Errors, retries, concurrency
+
+- Transport errors, 429 and 5xx: `stamina` retries with exponential backoff
+  and jitter (bounded attempts and total time); `Retry-After` is honored.
+- Per-item failures (bad blob, malformed object) are recorded and skipped;
+  the item is retried on the next run because its id is not in `items`.
+- Per-type failures (method error) stop that type, not the run.
+- Concurrency: one task group per run; blob downloads and `/get` batches are
+  bounded by a limiter sized from config and `maxConcurrentRequests`.
+- A lock file in `.jmapvault/` prevents overlapping scheduled runs.
+- End of run: summary table (per type: new, updated, deleted, errors,
+  bytes, duration), errors listed, run record written to `runs` and
+  `runs/*.json`.
+
+## Progress
+
+- TTY: `rich.progress` with one bar per type, items and bytes, ETA. Totals
+  come from `/query` `total` (full sync) or the `/changes` counts.
+- Non-TTY: log a progress line every N seconds or N percent.
+
+## Testing
+
+- TDD throughout; unit tests mock JMAP HTTP with `respx`.
+- Store/state tests use temp dirs and assert crash-safety (kill between
+  write and state commit, rerun, check no loss or duplication).
+- Integration tests against Stalwart in Docker (seed mail, contacts,
+  calendars, sieve; run full + incremental; mutate; run again).
+
+## Milestones
+
+1. Project skeleton: uv, Typer app, config model, credential resolution,
+   `init`, `auth test`.
+2. `discover`: capability and account report.
+3. State store and on-disk store: SQLite schema, migrations, atomic writes,
+   lock, run records, `status`.
+4. Mail full sync: mailboxes, email query, concurrent blob download into
+   the eml store, `index.jsonl`.
+5. Mail incremental: `/changes`, tombstones, `allow_delete`, resync fallback,
+   `--dry-run`.
+6. Reporting: rich progress / log fallback, `stamina` retries, error summary,
+   exit codes, JSON logs.
+7. Contacts (+ vCard export), Sieve, settings.
+8. Calendars (beta, + iCalendar export).
+9. `verify`, Stalwart integration tests, sample systemd timer and launchd
+   plist.
+10. Later: Maildir/mbox export, zstd, `restore`, multi-profile runs.
+
+## Risks
+
+- `jmaplib` is young (first release Aug 2026) and calendars are experimental
+  (draft spec): pin the version, wrap it, keep calendar backup marked beta.
+- Server variance (Fastmail, Stalwart, Cyrus): test against Stalwart first;
+  jmaplib also exposes legacy Fastmail/Cyrus contact APIs if needed.
+- Large mailboxes: first run may be long; it must be resumable (it is, via
+  per-batch state commits and idempotent writes).
