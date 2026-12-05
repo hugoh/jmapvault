@@ -1,50 +1,64 @@
+from pathlib import Path
+
 from rich.console import Console
 from rich.table import Table
 
-from jmapvault.runreport import RunReport
+from jmapvault.meta import META_DIR
+from jmapvault.runreport import RUNS_DIR, RunReport
+
+MAX_LISTED_ERRORS = 50
+BYTE_UNITS = ("KiB", "MiB", "GiB", "TiB")
+BYTES_PER_UNIT = 1024
 
 
-class EchoReporter:
-    """Prints log lines; progress rendering arrives with the reporting milestone."""
-
-    def __init__(self, console: Console) -> None:
-        self._console = console
-
-    def start(self, data_type: str, total: int | None) -> None:
-        pass
-
-    def advance(self, data_type: str, n: int = 1, bytes: int = 0) -> None:
-        pass
-
-    def finish(self, data_type: str) -> None:
-        pass
-
-    def log(self, message: str) -> None:
-        self._console.print(message, markup=False, highlight=False)
+def human_bytes(count: int) -> str:
+    if count < BYTES_PER_UNIT:
+        return f"{count} B"
+    value = float(count)
+    for unit in BYTE_UNITS:
+        value /= BYTES_PER_UNIT
+        if value < BYTES_PER_UNIT or unit == BYTE_UNITS[-1]:
+            return f"{value:.1f} {unit}"
+    raise AssertionError("unreachable")
 
 
-def render_run_report(report: RunReport, console: Console) -> None:
+def render_run_report(report: RunReport, console: Console, report_path: Path | None = None) -> None:
     if report.stats and not report.dry_run:
-        table = Table(title="Backup summary")
-        for column in ("Account/type", "New", "Updated", "Deleted", "Errors", "Bytes", "Seconds"):
-            table.add_column(column)
-        for name, stats in report.stats.items():
-            table.add_row(
-                name,
-                str(stats.new),
-                str(stats.updated),
-                str(stats.deleted),
-                str(stats.errors),
-                str(stats.bytes),
-                f"{stats.duration:.1f}",
-            )
-        console.print(table)
+        console.print(_summary_table(report))
     if report.errors:
-        table = Table(title="Errors")
-        for column in ("Account", "Type", "Item", "Message"):
-            table.add_column(column)
-        for error in report.errors:
-            table.add_row(
-                error.account or "-", error.data_type or "-", error.item_id or "-", error.message
-            )
-        console.print(table)
+        console.print(_errors_table(report))
+        hidden = len(report.errors) - MAX_LISTED_ERRORS
+        if hidden > 0:
+            location = f"{META_DIR}/{RUNS_DIR}/{report_path.name}" if report_path else RUNS_DIR
+            console.print(f"... and {hidden} more; see {location}", markup=False, highlight=False)
+    if report_path is not None:
+        console.print(f"Run report: {report_path}", markup=False, highlight=False, soft_wrap=True)
+
+
+def _summary_table(report: RunReport) -> Table:
+    table = Table(title="Backup summary")
+    table.add_column("Account/type")
+    for column in ("New", "Updated", "Deleted", "Errors", "Bytes", "Duration"):
+        table.add_column(column, justify="right")
+    for name, stats in report.stats.items():
+        table.add_row(
+            name,
+            str(stats.new),
+            str(stats.updated),
+            str(stats.deleted),
+            str(stats.errors),
+            human_bytes(stats.bytes),
+            f"{stats.duration:.1f}s",
+        )
+    return table
+
+
+def _errors_table(report: RunReport) -> Table:
+    table = Table(title="Errors")
+    for column in ("Account", "Type", "Item", "Message"):
+        table.add_column(column)
+    for error in report.errors[:MAX_LISTED_ERRORS]:
+        table.add_row(
+            error.account or "-", error.data_type or "-", error.item_id or "-", error.message
+        )
+    return table

@@ -5,6 +5,7 @@ from jmap.aio import AsyncJMAPClient
 from jmap.discovery import WELL_KNOWN_PATH
 
 from jmapvault.config import ProfileConfig
+from jmapvault.retry import build_retry_policy
 
 
 def session_url_for(server: str) -> str:
@@ -14,6 +15,9 @@ def session_url_for(server: str) -> str:
 
 
 async def connect(profile: ProfileConfig, auth: httpx.Auth) -> AsyncJMAPClient:
+    policy = build_retry_policy(profile.retries)
     if profile.server:
-        return await AsyncJMAPClient.connect(session_url_for(profile.server), auth=auth)
-    return await AsyncJMAPClient.discover(profile.user, auth=auth)
+        return await AsyncJMAPClient.connect(
+            session_url_for(profile.server), auth=auth, retry_policy=policy
+        )
+    return await AsyncJMAPClient.discover(profile.user, auth=auth, retry_policy=policy)

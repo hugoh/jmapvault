@@ -33,6 +33,12 @@ class CalendarsConfig(_Strict):
     exports: list[Literal["ics"]] = ["ics"]
 
 
+class RetriesConfig(_Strict):
+    max_attempts: Annotated[int, Field(ge=1)] = 5
+    initial_backoff_seconds: Annotated[float, Field(ge=0)] = 1.0
+    max_wait_seconds: Annotated[float, Field(gt=0)] = 60.0
+
+
 class ProfileConfig(_Strict):
     server: str | None = None
     user: str
@@ -45,6 +51,7 @@ class ProfileConfig(_Strict):
     allow_delete: bool = False
     delete_grace_days: Annotated[int, Field(ge=0)] = 30
     concurrency: Annotated[int, Field(ge=1)] = 8
+    retries: RetriesConfig = RetriesConfig()
     mail: MailConfig = MailConfig()
     contacts: ContactsConfig = ContactsConfig()
     calendars: CalendarsConfig = CalendarsConfig()

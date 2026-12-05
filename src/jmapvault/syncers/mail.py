@@ -9,6 +9,7 @@ from jmap.models.mail.objects import Email
 
 from jmapvault.changes import ChangeSet, ResyncRequired, collect_changes
 from jmapvault.engine import Plan, SyncContext, describe_error
+from jmapvault.retry import download_blob
 from jmapvault.state import Item
 from jmapvault.store import atomic_write_json, atomic_write_jsonl
 
@@ -307,7 +308,9 @@ class MailSyncer:
             async with ctx.limiter:
                 if email.blob_id is None:
                     raise ValueError("email has no blobId")
-                data = await ctx.client.download(
+                data = await download_blob(
+                    ctx.client,
+                    ctx.profile.retries,
                     email.blob_id,
                     name=f"{email.id}.eml",
                     content_type="message/rfc822",

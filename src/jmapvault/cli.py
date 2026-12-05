@@ -1,4 +1,3 @@
-import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,7 +10,6 @@ from jmap import JMAPError
 from jmap.aio import AsyncJMAPClient
 from jmap.core.session import Session
 from rich.console import Console
-from rich.logging import RichHandler
 
 from jmapvault.config import (
     AuthMethod,
@@ -30,9 +28,11 @@ from jmapvault.discovery_view import render_report
 from jmapvault.engine import run_backup
 from jmapvault.errors import JmapvaultError
 from jmapvault.exit_codes import ExitCode
+from jmapvault.logging_setup import LogFormat, configure_logging
 from jmapvault.meta import ensure_meta
-from jmapvault.runreport import RunReport
-from jmapvault.runreport_view import EchoReporter, render_run_report
+from jmapvault.progress import ProgressMode, choose_reporter
+from jmapvault.runreport import RunReport, run_report_path
+from jmapvault.runreport_view import render_run_report
 from jmapvault.session import connect
 from jmapvault.state import StateDB, state_db_path
 from jmapvault.status_view import render_status
@@ -48,6 +48,7 @@ app.add_typer(auth_app, name="auth")
 class Options:
     config_path: Path
     profile_name: str | None
+    console: Console
 
 
 def _options(ctx: typer.Context) -> Options:
@@ -63,13 +64,14 @@ def main(
     ] = None,
     profile: Annotated[str | None, typer.Option("--profile", help="Profile name.")] = None,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Debug logging.")] = False,
+    log_format: Annotated[
+        LogFormat,
+        typer.Option("--log-format", help="Log format on stderr; json is one object per line."),
+    ] = LogFormat.text,
 ) -> None:
-    logging.basicConfig(
-        level=logging.DEBUG if verbose else logging.WARNING,
-        format="%(message)s",
-        handlers=[RichHandler(show_path=False)],
-    )
-    ctx.obj = Options(config or default_config_path(), profile)
+    console = Console(stderr=True)
+    configure_logging(log_format, verbose, console)
+    ctx.obj = Options(config or default_config_path(), profile, console)
 
 
 def _fail(message: str) -> typer.Exit:
@@ -108,30 +110,32 @@ def backup(
         int | None,
         typer.Option(min=1, help="Parallel downloads (overrides the profile)."),
     ] = None,
+    progress: Annotated[
+        ProgressMode,
+        typer.Option(help="Progress display: rich bars on a terminal, log lines otherwise."),
+    ] = ProgressMode.auto,
 ) -> None:
     """Run a backup."""
     requested = _parse_types(only)
     profile = _load_profile(_options(ctx))
     if concurrency is not None:
         profile = profile.model_copy(update={"concurrency": concurrency})
-    console = Console()
+    options = _options(ctx)
+    log_console = options.console
+    reporter = choose_reporter(progress, log_console)
 
     async def run(client: AsyncJMAPClient) -> RunReport:
-        return await run_backup(
-            profile,
-            client,
-            only=requested,
-            dry_run=dry_run,
-            reporter=EchoReporter(console),
-        )
+        return await run_backup(profile, client, only=requested, dry_run=dry_run, reporter=reporter)
 
     try:
         if not dry_run:
             ensure_meta(profile.destination, server=profile.server, user=profile.user)
-        report = _connect_and_run(profile, run)
+        with reporter:
+            report = _connect_and_run(profile, run)
     except JmapvaultError as error:
         raise _fail(str(error)) from error
-    render_run_report(report, console)
+    report_path = None if dry_run else run_report_path(profile.destination, report.started_at)
+    render_run_report(report, Console(), report_path)
     raise typer.Exit(report.exit_code)
 
 

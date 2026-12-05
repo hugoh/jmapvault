@@ -76,7 +76,7 @@ split automatically.
 | CLI | `typer` | |
 | Progress | `rich.progress` | Falls back to log lines when stdout is not a TTY. |
 | Logging | stdlib `logging` + `rich.logging.RichHandler`; `--log-format json` for scheduled runs | |
-| Retries | `stamina` | Exponential backoff with jitter on network errors, 429 and 5xx. |
+| Retries | `jmaplib` `RetryPolicy` (API calls), `stamina` (blob downloads only) | jmaplib's client does not retry downloads; both use the profile's `retries` settings. |
 | Concurrency | `anyio` task groups + `CapacityLimiter` | |
 | Config | `pydantic-settings`, `tomllib` | Env var overrides (`JMAPVAULT_*`). |
 | Secrets | `keyring`, `password_command`, env var | |
@@ -105,6 +105,11 @@ accounts = "primary"                      # primary | all | ["accountId", ...]
 allow_delete = false
 delete_grace_days = 30
 concurrency = 8
+
+[profiles.personal.retries]
+max_attempts = 5                          # per request, first try included
+initial_backoff_seconds = 1.0
+max_wait_seconds = 60.0                   # longest single wait, incl. Retry-After
 
 [profiles.personal.mail]
 compress = "none"                         # none | zstd
@@ -300,7 +305,8 @@ jmapvault init [--profile NAME]        # prompts/flags; stores secret; makes met
 jmapvault auth test|set [--profile]    # verify or update credentials
 jmapvault discover [--profile]
 jmapvault backup [--profile|--all-profiles] [--only TYPES] [--dry-run]
-                 [--concurrency N] [--log-format text|json]
+                 [--concurrency N] [--progress auto|rich|log|none]
+jmapvault [-v] [--log-format text|json] ...   # global options
 jmapvault status [--profile]           # runs, counts, states, tombstones, errors
 jmapvault verify [--profile] [--deep]  # state vs files; --deep re-hashes content
 ```
@@ -310,8 +316,17 @@ Exit codes: `0` success, `1` completed with item errors, `2` fatal
 
 ## Errors, retries, concurrency
 
-- Transport errors, 429 and 5xx: `stamina` retries with exponential backoff
-  and jitter (bounded attempts and total time); `Retry-After` is honored.
+- API calls: `jmaplib`'s client retries safe failures (connect errors, 429,
+  503; other 5xx and timeouts only for non-mutating requests) with a policy
+  built from the profile's `retries` (`JitteredRetryPolicy`: exponential
+  backoff, jittered; `Retry-After` honored up to `max_wait_seconds`, beyond
+  which the error surfaces). Waits are bounded per attempt, attempts by
+  `max_attempts`.
+- Blob downloads are not retried by `jmaplib`, so `stamina` wraps them with
+  the same settings (transport errors, 429, 5xx; `Retry-After` is not
+  available on that path).
+- Exhausted retries become a per-item or per-type error, never a crash.
+- Errors are also logged at WARNING with `account`, `data_type`, `item_id`.
 - Per-item failures (bad blob, malformed object) are recorded and skipped;
   the item is retried on the next run because its id is not in `items`.
 - Per-type failures (method error) stop that type, not the run.
@@ -324,9 +339,16 @@ Exit codes: `0` success, `1` completed with item errors, `2` fatal
 
 ## Progress
 
-- TTY: `rich.progress` with one bar per type, items and bytes, ETA. Totals
-  come from `/query` `total` (full sync) or the `/changes` counts.
-- Non-TTY: log a progress line every N seconds or N percent.
+- `--progress auto|rich|log|none` (default `auto`: rich when the console is a
+  terminal, log lines otherwise).
+- Rich: one task per type (per account when several accounts are backed up)
+  with bar, items, bytes, elapsed, ETA. Totals come from the plan counts.
+  Progress and log output share one stderr console.
+- Log: one line per type every 30 s or 10%, and at finish.
+- `Reporter.log` lines go through the `jmapvault.report` logger.
+- `--log-format json`: one JSON object per line on stderr (`timestamp`,
+  `level`, `logger`, `message`, plus `account`, `data_type`, `item_id` when
+  set). `-v` enables DEBUG for `jmapvault` loggers only.
 
 ## Testing
 

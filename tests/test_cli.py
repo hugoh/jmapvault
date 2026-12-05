@@ -461,3 +461,39 @@ def test_backup_connection_failure_exits_2(configured):
         result = invoke(configured, "backup")
 
     assert result.exit_code == ExitCode.FATAL
+
+
+def test_backup_json_logs_record_item_errors_on_stderr(configured, server):
+    server.add_email("A1", RAW_1)
+    bad = server.add_email("A1", RAW_2)
+    server.failing_blobs = {bad.blob_id}
+
+    result = invoke(configured, "--log-format", "json", "backup", "--progress", "log")
+
+    assert result.exit_code == ExitCode.PARTIAL, result.output
+    records = [
+        json.loads(line) for line in result.output.splitlines() if line.startswith('{"timestamp"')
+    ]
+    warning = next(record for record in records if record["level"] == "WARNING")
+    assert (warning["account"], warning["data_type"], warning["item_id"]) == (
+        "A1",
+        "mail",
+        bad.id,
+    )
+
+
+def test_backup_prints_run_report_path_and_human_bytes(configured, server):
+    server.add_email("A1", RAW_1)
+
+    result = invoke(configured, "backup", "--progress", "none")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert "Run report:" in result.output
+    assert "runs" in result.output
+    assert " B" in result.output
+
+
+def test_backup_rejects_unknown_progress_mode(configured, server):
+    result = invoke(configured, "backup", "--progress", "fancy")
+
+    assert result.exit_code == 2

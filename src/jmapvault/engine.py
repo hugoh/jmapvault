@@ -1,3 +1,4 @@
+import logging
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -15,6 +16,8 @@ from jmapvault.lock import run_lock
 from jmapvault.runreport import ErrorEntry, RunReport, TypeStats, write_run_report
 from jmapvault.state import StateDB, state_db_path, utc_now
 from jmapvault.store import Store
+
+logger = logging.getLogger(__name__)
 
 
 class Reporter(Protocol):
@@ -41,6 +44,29 @@ class NullReporter:
         pass
 
 
+class _AccountReporter:
+    """Prefixes data types with the account so several accounts get separate bars."""
+
+    def __init__(self, inner: Reporter, account_id: str) -> None:
+        self._inner = inner
+        self._account_id = account_id
+
+    def _key(self, data_type: str) -> str:
+        return stats_key(self._account_id, data_type)
+
+    def start(self, data_type: str, total: int | None) -> None:
+        self._inner.start(self._key(data_type), total)
+
+    def advance(self, data_type: str, n: int = 1, bytes: int = 0) -> None:
+        self._inner.advance(self._key(data_type), n, bytes)
+
+    def finish(self, data_type: str) -> None:
+        self._inner.finish(self._key(data_type))
+
+    def log(self, message: str) -> None:
+        self._inner.log(message)
+
+
 @dataclass
 class Plan:
     """What a syncer would do; ``summary`` reads after "<account> <type>: "."""
@@ -64,6 +90,10 @@ class SyncContext:
     stats: TypeStats
 
     def record_error(self, message: str, *, item_id: str | None = None) -> None:
+        logger.warning(
+            message,
+            extra={"account": self.account_id, "data_type": self.data_type, "item_id": item_id},
+        )
         self.stats.errors += 1
         self.errors.append(
             ErrorEntry(
@@ -159,27 +189,32 @@ async def _execute(
     ]
     known_accounts, unknown_accounts = _resolve_accounts(profile, session)
     for account_id in unknown_accounts:
-        errors.append(
-            ErrorEntry(account=account_id, message=f"account {account_id!r} not found in session")
+        message = f"account {account_id!r} not found in session"
+        logger.warning(message, extra={"account": account_id})
+        errors.append(ErrorEntry(account=account_id, message=message))
+    planned = [
+        (syncer, account_id)
+        for syncer in selected
+        for account_id in _accounts_for(syncer, profile, session, known_accounts)
+    ]
+    several_accounts = len({account_id for _, account_id in planned}) > 1
+    for syncer, account_id in planned:
+        type_stats = TypeStats()
+        stats[stats_key(account_id, syncer.data_type)] = type_stats
+        ctx = SyncContext(
+            client=client,
+            account_id=account_id,
+            data_type=syncer.data_type,
+            state=state,
+            store=store,
+            profile=profile,
+            reporter=_AccountReporter(reporter, account_id) if several_accounts else reporter,
+            errors=errors,
+            limiter=limiter,
+            dry_run=dry_run,
+            stats=type_stats,
         )
-    for syncer in selected:
-        for account_id in _accounts_for(syncer, profile, session, known_accounts):
-            type_stats = TypeStats()
-            stats[stats_key(account_id, syncer.data_type)] = type_stats
-            ctx = SyncContext(
-                client=client,
-                account_id=account_id,
-                data_type=syncer.data_type,
-                state=state,
-                store=store,
-                profile=profile,
-                reporter=reporter,
-                errors=errors,
-                limiter=limiter,
-                dry_run=dry_run,
-                stats=type_stats,
-            )
-            await _run_syncer(syncer, ctx)
+        await _run_syncer(syncer, ctx)
     return RunReport(
         started_at=started_at,
         finished_at=utc_now(),
