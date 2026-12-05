@@ -45,3 +45,30 @@ jobs:
     uses: hugoh/gh-workflows/.github/workflows/release.yml@dc88449107d4f550eba9b0dfd4ce8988d0c4a3f1 # v1.42.3
     permissions:
       contents: write
+
+  # Trusted publishing doesn't work from a reusable workflow
+  # (pypi/warehouse#11096), so publishing stays in this top-level workflow.
+  publish-pypi:
+    needs: release
+    if: needs.release.outputs.tag != ''
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          ref: ${{ needs.release.outputs.tag }}
+
+      - uses: hugoh/gh-workflows/setup@dc88449107d4f550eba9b0dfd4ce8988d0c4a3f1 # v1.42.3
+
+      - name: Build package
+        run: uv build
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          skip-existing: true

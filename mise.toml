@@ -12,7 +12,19 @@ tombi = "1.11.3"
 "github:owenlamont/ryl" = "0.30.0"
 ruff = "0.17.6"
 ty = "0.0.112"
+"pipx:twine" = "7.0.0"
 
 [tasks.test]
 description = "Run the test suite"
 run = "uv run pytest"
+
+[tasks.package-check]
+description = "Build the sdist and wheel, validate the metadata and install the wheel in a clean env"
+run = """
+set -eu
+rm -rf dist
+uv build --out-dir dist
+twine check --strict dist/*
+uv run --isolated --no-project --with dist/*.whl jmapvault --help > /dev/null
+uv run --isolated --no-project --with dist/*.whl python -c "import importlib.metadata as m; print(m.version('jmapvault'))"
+"""
