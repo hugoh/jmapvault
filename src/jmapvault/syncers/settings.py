@@ -1,0 +1,81 @@
+from dataclasses import dataclass, field
+from typing import Any
+
+from jmap.core.errors import JMAPError
+
+from jmapvault.engine import Plan, SyncContext, describe_error
+from jmapvault.store import json_bytes, write_bytes_if_changed
+
+SUBMISSION = "urn:ietf:params:jmap:submission"
+VACATION = "urn:ietf:params:jmap:vacationresponse"
+QUOTA = "urn:ietf:params:jmap:quota"
+
+
+@dataclass
+class SettingsPlan(Plan):
+    files: dict[str, bytes] = field(default_factory=dict)
+    changed: list[str] = field(default_factory=list)
+
+
+class SettingsSyncer:
+    """Identities, vacation response and quotas: small, so fetched in full every run.
+
+    The engine gates a syncer on a single capability, so this one is gated on
+    ``submission`` (identities). Vacation response and quota are fetched too when
+    the account advertises them; an account with only those two is not synced.
+    """
+
+    data_type = "settings"
+    capability = SUBMISSION
+
+    async def plan(self, ctx: SyncContext) -> SettingsPlan:
+        plan = SettingsPlan(count=0, summary="")
+        fetches = [("identities", "Identity/get", SUBMISSION)]
+        fetches.append(("vacation", "VacationResponse/get", VACATION))
+        fetches.append(("quota", "Quota/get", QUOTA))
+        for name, method, urn in fetches:
+            if not self._advertised(ctx, urn):
+                continue
+            try:
+                response = await ctx.client.call(method, {"ids": None}, account_id=ctx.account_id)
+            except JMAPError as error:
+                ctx.record_error(f"{method}: {describe_error(error)}")
+                continue
+            rows = sorted((item.to_wire() for item in response.items), key=_row_id)
+            value: Any = (rows[0] if rows else None) if name == "vacation" else rows
+            if value is None:
+                continue
+            plan.files[name] = json_bytes(value)
+        plan.changed = [name for name, data in plan.files.items() if self._differs(ctx, name, data)]
+        plan.count = len(plan.changed)
+        plan.summary = f"{plan.count} settings files to write"
+        return plan
+
+    @staticmethod
+    def _advertised(ctx: SyncContext, urn: str) -> bool:
+        session = ctx.client.session
+        return urn in session.accounts[ctx.account_id].account_capabilities
+
+    @staticmethod
+    def _differs(ctx: SyncContext, name: str, data: bytes) -> bool:
+        path = ctx.store.absolute(ctx.store.settings_path(ctx.account_id, name))
+        return not path.exists() or path.read_bytes() != data
+
+    async def apply(self, ctx: SyncContext, plan: Plan) -> None:
+        assert isinstance(plan, SettingsPlan)
+        for name in plan.changed:
+            path = ctx.store.absolute(ctx.store.settings_path(ctx.account_id, name))
+            existed = path.exists()
+            try:
+                write_bytes_if_changed(path, plan.files[name])
+            except OSError as error:
+                ctx.record_error(describe_error(error), item_id=name)
+                continue
+            if existed:
+                ctx.stats.updated += 1
+            else:
+                ctx.stats.new += 1
+
+
+def _row_id(row: dict[str, Any]) -> str:
+    return str(row.get("id", ""))

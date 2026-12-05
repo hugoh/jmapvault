@@ -57,3 +57,13 @@ def server():
 @pytest.fixture
 def destination(tmp_path) -> Path:
     return tmp_path / "backup"
+
+
+@pytest.fixture
+def pim():
+    from tests.fake_jmap_pim import FakePimServer
+
+    fake = FakePimServer()
+    with respx.mock:
+        fake.install()
+        yield fake

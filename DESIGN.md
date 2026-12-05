@@ -165,13 +165,13 @@ simple to reason about and to restore.
       <calendarId>/<eventId>.ics            # if export enabled
       calendars.json
     sieve/
-      <name>.sieve
-      scripts.json           # ids, names, which one is active
+      <scriptId>.sieve
+      scripts.json           # id, name, isActive, blobId, sha256
     settings/
       identities.json
       vacation.json
       quota.json
-    .trash/                  # contacts/calendars/...; mail never uses it (see below)
+    .trash/                  # not used by mail (see below)
 ```
 
 All writes go to a temp file in the same directory, `fsync`, then `rename`.
@@ -195,6 +195,24 @@ All writes go to a temp file in the same directory, `fsync`, then `rename`.
 Native JSContact / JSCalendar JSON per object is the source of truth
 (lossless, restorable via JMAP). vCard / iCalendar files are derived
 exports, regenerated when the object changes.
+
+Contacts: a card may belong to several address books (`addressBookIds`). Its
+files live in the directory of the first address book id in sorted order; all
+ids are in the item's `meta` (`addressBookIds`), and a card that moves between
+books has its files relocated. Each item's `meta.files` lists the JSON and the
+`.vcf`, which are trashed, deleted and purged together. `items.sha256` is the
+hash of the JSON bytes. The vCard 4.0 export (`jmapvault.vcard`, RFC 9555
+mapping) covers uid, kind, name (N/FN), nicknames, organizations, titles,
+emails, phones, addresses, links/online services (URL), birth/death/wedding
+dates, notes, keywords (CATEGORIES) and `updated` (REV); other properties are
+only in the JSON.
+
+Sieve: scripts are listed in full on every run (RFC 9661 has no `/changes`);
+a blob is downloaded only when its `blobId` changed. Settings: identities,
+vacation response and quotas are fetched in full every run and a file is
+rewritten only when its content changed. The engine gates a syncer on one
+capability, so `settings` requires `submission`; vacation and quota are
+fetched when the account also advertises them.
 
 ## State
 
@@ -264,11 +282,15 @@ Per account, per data type:
      `allow_delete = false` tombstones stay in `state.db` forever and are left
      out of `index.jsonl`. Mail files are never moved to `.trash/`: they are
      content-addressed and shared between items, so moving one would break the
-     others; contacts and calendars (one file per item) will use `.trash/`.
+     others; contacts, calendars and Sieve scripts (one file per item) are
+     moved to `<account>/.trash/` at once when `allow_delete = false`, and
+     deleted after the grace period when `allow_delete = true`.
 3. `cannotCalculateChanges` (`ResyncRequired` in `jmapvault.changes`) →
    **resync**: list all ids, diff with `items`, fetch missing, tombstone
    vanished, refresh `meta` of the present ones, then store the state read
-   before listing. Never re-download content already present.
+   before listing. Mail never re-downloads content already present; contacts
+   (small, mutable) refetch and rewrite every card, writing only files whose
+   content changed.
 
 Mailboxes, address books and calendars (containers) are synced before their
 items. Email blobs are downloaded concurrently, bounded by `concurrency`.
