@@ -1,0 +1,38 @@
+# Copy to ~/.config/jmapvault/config.toml (Linux) or
+# ~/Library/Application Support/jmapvault/config.toml (macOS),
+# or point JMAPVAULT_CONFIG / --config at it.
+
+[profiles.personal]
+# Omit to discover the server from the domain of `user`.
+server = "https://mail.example.com"
+user = "alice@example.com"
+auth = "basic"  # basic | bearer (oauth2 is not implemented)
+
+# Secret source, in order of precedence: JMAPVAULT_PASSWORD (JMAPVAULT_TOKEN
+# for bearer), then password_command, then the keyring.
+password_command = "op read op://Personal/jmap/app-password"
+# credential = "keyring"            # set by `jmapvault init --store-in-keyring`
+
+destination = "/srv/backup/mail-alice"
+types = ["mail", "contacts", "calendars", "sieve", "settings"]
+accounts = "primary"  # primary | all | ["accountId", ...]
+
+# Keep deleted items forever (false), or purge them after the grace period.
+allow_delete = false
+delete_grace_days = 30
+concurrency = 8
+
+[profiles.personal.retries]
+max_attempts = 5  # per request, first try included
+initial_backoff_seconds = 1.0
+max_wait_seconds = 60.0  # longest single wait, Retry-After included
+
+[profiles.personal.mail]
+compress = "none"  # none | zstd; keep "none" with restic/borg
+exports = []  # Maildir export is not implemented yet
+
+[profiles.personal.contacts]
+exports = ["vcard"]
+
+[profiles.personal.calendars]
+exports = ["ics"]

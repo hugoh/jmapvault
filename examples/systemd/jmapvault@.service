@@ -1,0 +1,28 @@
+# Install as a user unit:
+#   cp jmapvault@.service jmapvault@.timer ~/.config/systemd/user/
+#   systemctl --user daemon-reload
+#   systemctl --user enable --now jmapvault@personal.timer
+# The instance name (%i) is the profile name.
+#
+# Hardening is modest on purpose: password_command and the keyring (D-Bus
+# secret service) must stay reachable from the user session, so there is no
+# PrivateNetwork, ProtectHome=yes or restrictive syscall filter. Add
+# ReadWritePaths= for the destination if you tighten ProtectSystem/ProtectHome.
+
+[Unit]
+Description=JMAP backup (profile %i)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/jmapvault --profile %i --log-format json backup --progress log
+Nice=10
+IOSchedulingClass=idle
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes

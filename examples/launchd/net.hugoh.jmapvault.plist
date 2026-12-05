@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Install:
+    cp net.hugoh.jmapvault.plist ~/Library/LaunchAgents/
+    launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/net.hugoh.jmapvault.plist
+  Replace /ABSOLUTE/PATH/TO/jmapvault (see `which jmapvault`) and the profile
+  name. launchd does not expand ~ or $HOME in these keys, so write the full
+  path for StandardOutPath and StandardErrorPath.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>net.hugoh.jmapvault</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/ABSOLUTE/PATH/TO/jmapvault</string>
+    <string>--profile</string>
+    <string>personal</string>
+    <string>--log-format</string>
+    <string>json</string>
+    <string>backup</string>
+    <string>--progress</string>
+    <string>log</string>
+  </array>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>3</integer>
+    <key>Minute</key>
+    <integer>0</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>/Users/YOU/Library/Logs/jmapvault.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/YOU/Library/Logs/jmapvault.log</string>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>ProcessType</key>
+  <string>Background</string>
+</dict>
+</plist>

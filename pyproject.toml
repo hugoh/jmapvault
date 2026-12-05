@@ -2,7 +2,7 @@
 name = "jmapvault"
 version = "0.1.0"
 description = "Incremental backup of email, contacts, calendars and settings from a JMAP server"
-readme = "DESIGN.md"
+readme = "README.md"
 requires-python = ">=3.12"
 license = "AGPL-3.0-only"
 license-files = ["LICENSE"]
