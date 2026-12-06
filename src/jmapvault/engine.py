@@ -14,6 +14,7 @@ from jmapvault.config import ProfileConfig
 from jmapvault.errors import AuthenticationFailed, authentication_failure
 from jmapvault.exit_codes import ExitCode
 from jmapvault.lock import run_lock
+from jmapvault.retry import remove_stale_downloads
 from jmapvault.runreport import ErrorEntry, RunReport, TypeStats, write_run_report
 from jmapvault.state import StateDB, state_db_path, utc_now
 from jmapvault.store import Store
@@ -152,6 +153,7 @@ async def run_backup(
         with _dry_run_state(destination) as state:
             return await _execute(profile, client, state, only, True, reporter, syncers)
     with run_lock(destination), StateDB(state_db_path(destination)) as state:
+        remove_stale_downloads(destination)
         run_id = state.begin_run(dry_run=False)
         report = await _execute(profile, client, state, only, False, reporter, syncers)
         state.finish_run(
