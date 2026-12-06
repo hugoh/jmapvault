@@ -155,7 +155,16 @@ async def run_backup(
     with run_lock(destination), StateDB(state_db_path(destination)) as state:
         remove_stale_downloads(destination)
         run_id = state.begin_run(dry_run=False)
-        report = await _execute(profile, client, state, only, False, reporter, syncers)
+        try:
+            report = await _execute(profile, client, state, only, False, reporter, syncers)
+        except BaseException as error:
+            state.finish_run(
+                run_id,
+                exit_code=ExitCode.FATAL,
+                stats={},
+                errors=[ErrorEntry(message=describe_error(error)).model_dump()],
+            )
+            raise
         state.finish_run(
             run_id,
             exit_code=report.exit_code,
