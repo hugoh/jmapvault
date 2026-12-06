@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager
@@ -9,6 +10,7 @@ from types import TracebackType
 from typing import Any, Self
 
 from jmapvault.meta import META_DIR
+from jmapvault.store import ensure_private_dir
 
 STATE_DB_NAME = "state.db"
 
@@ -169,7 +171,9 @@ class StateDB:
             )
             self._connection.row_factory = sqlite3.Row
             return
-        path.parent.mkdir(parents=True, exist_ok=True)
+        ensure_private_dir(path.parent)
+        os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
+        path.chmod(0o600)
         self._connection = sqlite3.connect(path, isolation_level=None)
         self._connection.row_factory = sqlite3.Row
         try:

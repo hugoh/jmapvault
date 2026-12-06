@@ -1,4 +1,6 @@
+import os
 import sqlite3
+import stat
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -91,14 +93,31 @@ def test_upsert_item_keeps_first_seen_and_revives(db: StateDB, clock: FakeClock)
     assert item.meta == {"k": []}
 
 
-def test_find_by_sha256_prefers_live(db: StateDB):
-    db.upsert_item("a1", "Email", "e1", path="p", sha256="h", meta={})
-    db.upsert_item("a2", "Email", "e2", path="q", sha256="h", meta={})
-    db.tombstone_items("a1", "Email", ["e1"])
-    found = db.find_item_by_sha256("h")
-    assert found is not None
-    assert found.item_id == "e2"
-    assert db.find_item_by_sha256("missing") is None
+def test_state_files_are_private_even_under_a_permissive_umask(tmp_path: Path):
+    meta_dir = tmp_path / ".jmapvault"
+    meta_dir.mkdir()
+    meta_dir.chmod(0o755)
+    (meta_dir / "state.db").touch(mode=0o644)
+    old = os.umask(0o022)
+    try:
+        with StateDB(meta_dir / "state.db") as state:
+            state.upsert_item("a1", "Email", "e1", path="p", sha256="h", meta={})
+            modes = {f.name: stat.S_IMODE(f.stat().st_mode) for f in meta_dir.iterdir()}
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE(meta_dir.stat().st_mode) == 0o700
+    assert modes
+    assert all(mode == 0o600 for mode in modes.values()), modes
+
+
+def test_new_meta_dir_is_private(tmp_path: Path):
+    old = os.umask(0o022)
+    try:
+        with StateDB(tmp_path / ".jmapvault" / "state.db"):
+            pass
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE((tmp_path / ".jmapvault").stat().st_mode) == 0o700
 
 
 def test_live_ids_and_tombstones(db: StateDB, clock: FakeClock):

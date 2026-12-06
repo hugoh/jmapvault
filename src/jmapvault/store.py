@@ -94,6 +94,11 @@ def atomic_write_bytes(path: Path, data: bytes, *, mode: int | None = None) -> N
     _fsync_directory(path.parent)
 
 
+def ensure_private_dir(directory: Path) -> None:
+    directory.mkdir(parents=True, exist_ok=True)
+    directory.chmod(0o700)
+
+
 def json_bytes(value: Any) -> bytes:
     return (json.dumps(value, sort_keys=True, indent=2, ensure_ascii=False) + "\n").encode()
 
