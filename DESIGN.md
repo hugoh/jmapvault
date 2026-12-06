@@ -202,6 +202,8 @@ simple to reason about and to restore.
 ```
 
 All writes go to a temp file in the same directory, `fsync`, then `rename`.
+A real (non-dry) run first deletes `.dl-*.tmp` files an interrupted run left
+behind, once it holds the lock.
 
 Every JMAP id used as a path component (account, address book, calendar,
 object and script ids) is encoded so that two ids differing only in case

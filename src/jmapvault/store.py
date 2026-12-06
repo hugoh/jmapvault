@@ -2,7 +2,7 @@ import json
 import os
 import re
 import tempfile
-from collections.abc import Iterable, Iterator
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -79,7 +79,7 @@ def _fsync_directory(directory: Path) -> None:
 
 
 @contextmanager
-def _atomic_file(path: Path, *, mode: int | None = None) -> Iterator[BinaryIO]:
+def _atomic_file(path: Path, *, mode: int | None = None) -> Generator[BinaryIO]:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
