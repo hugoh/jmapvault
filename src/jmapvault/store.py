@@ -183,11 +183,19 @@ class Store:
         return directory
 
     def put_blob_file(
-        self, account_id: str, temp_path: Path, sha256: str, *, compressed: bool
+        self,
+        account_id: str,
+        temp_path: Path,
+        sha256: str,
+        *,
+        compressed: bool,
+        durable: bool = True,
     ) -> str:
-        """Move a fully written, fsynced temp file to its content-addressed name.
+        """Move a fully written temp file to its content-addressed name.
 
-        When the object already exists (compressed or not) the temp file is discarded.
+        With ``durable=False`` the caller must call ``sync_files`` on the result before
+        recording it anywhere. When the object already exists (compressed or not) the
+        temp file is discarded.
         """
         for variant in (False, True):
             existing = self.mail_object_path(account_id, sha256, compressed=variant)
@@ -195,22 +203,35 @@ class Store:
                 temp_path.unlink(missing_ok=True)
                 return existing
         relpath = self.mail_object_path(account_id, sha256, compressed=compressed)
-        self._install(temp_path, self.absolute(relpath))
+        self._install(temp_path, self.absolute(relpath), durable=durable)
         return relpath
+
+    def sync_files(self, relpaths: Iterable[str]) -> None:
+        """fsync each file once, then each containing directory once."""
+        targets = [self.absolute(relpath) for relpath in dict.fromkeys(relpaths)]
+        for target in targets:
+            fd = os.open(target, os.O_RDONLY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        for directory in dict.fromkeys(target.parent for target in targets):
+            _fsync_directory(directory)
 
     def replace_file(self, temp_path: Path, relpath: str) -> None:
         self._checked_parts(relpath)
         self._install(temp_path, self.absolute(relpath))
 
     @staticmethod
-    def _install(temp_path: Path, target: Path) -> None:
+    def _install(temp_path: Path, target: Path, *, durable: bool = True) -> None:
         target.parent.mkdir(parents=True, exist_ok=True)
         try:
             os.replace(temp_path, target)
         except BaseException:
             temp_path.unlink(missing_ok=True)
             raise
-        _fsync_directory(target.parent)
+        if durable:
+            _fsync_directory(target.parent)
 
     @staticmethod
     def _checked_parts(relpath: str) -> tuple[str, ...]:

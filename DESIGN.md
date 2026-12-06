@@ -403,7 +403,9 @@ only the JSON (a stale export is removed) and the back-fill rule above
 retries it on the next run.
 
 Mailboxes, address books and calendars (containers) are synced before their
-items. Email blobs are downloaded concurrently, bounded by `concurrency`.
+items. Email blobs are downloaded by a pool of `concurrency` workers fed by a
+prefetching `Email/get` pager, so a slow blob never holds back later pages;
+results are committed to `state.db` every 100 downloads.
 
 This mirrors IMAP CONDSTORE/QRESYNC and mbsync's journal, but JMAP's
 `/changes` does the hard part server-side.
@@ -508,19 +510,22 @@ Exit codes: `0` success, `1` completed with item errors, `2` fatal
 - Blob downloads are not retried by `jmaplib`, so `stamina` wraps them with
   the same settings (transport errors, 429, 5xx; `Retry-After` is not
   available on that path). A retry restarts the download from scratch and
-  discards the partial temp file.
+  discards the partial temp file. Each attempt also has a stall deadline (60 s plus
+  size at 32 KiB/s, extended per chunk) so a trickling stream is abandoned and retried.
 - Blob downloads stream to disk (`retry.download_blob_to`): the response is
   read chunk by chunk through `client.http` (same auth) from the URL built
   with `download_url`, into a temp file named `.dl-*.tmp` next to its final
   location (same filesystem). The sha256 of the uncompressed bytes is
   computed incrementally and, with `compress = "zstd"`, zstd compresses on
-  the fly. The file is fsynced, then `Store.put_blob_file` renames it into
-  the content-addressed path (and fsyncs the directory) or deletes it if the
-  object already exists. Memory per download is a few chunks, whatever the
+  the fly. `Store.put_blob_file` renames it into the content-addressed path
+  or deletes it if the object already exists. Mail defers durability: before
+  each `state.db` commit, `Store.sync_files` fsyncs the batch's files and each
+  touched directory once (in a thread), so no item is recorded before its file
+  is durable. Memory per download is a few chunks, whatever the
   message size. A stream over 2 GiB is aborted as a per-item error, never
   retried. Temp files left by a crash are reported by `verify` as stale
-  temp files. Sieve scripts use the same path and replace their file
-  atomically.
+  temp files. Sieve scripts use the same path, fsync each file
+  (off the event loop) and replace their file atomically.
 - Exhausted retries become a per-item or per-type error, never a crash.
 - Errors are also logged at WARNING with `account`, `data_type`, `item_id`.
 - Per-item failures (bad blob, malformed object, a failed `/get` batch) are

@@ -4,6 +4,7 @@ from typing import Any
 
 import anyio
 from anyio import to_thread
+from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStream
 from jmap.core.errors import JMAPError
 from jmap.models.mail.objects import Email
 
@@ -19,6 +20,7 @@ from jmapvault.syncers.retire import expired_tombstones
 EMAIL_STATE = "Email"
 MAILBOX_STATE = "Mailbox"
 MAX_PAGE_SIZE = 500
+COMMIT_EVERY = 100
 EMAIL_PROPERTIES = [
     "id",
     "blobId",
@@ -185,8 +187,7 @@ class MailSyncer:
         outcome = ItemOutcome()
         try:
             page_size = self._page_size_for(ctx)
-            for start in range(0, len(plan.missing_ids), page_size):
-                await self._sync_batch(ctx, plan.missing_ids[start : start + page_size], outcome)
+            await self._sync_missing(ctx, plan.missing_ids, outcome)
             for start in range(0, len(plan.refresh_ids), page_size):
                 await self._refresh_batch(ctx, plan.refresh_ids[start : start + page_size], outcome)
         finally:
@@ -295,33 +296,78 @@ class MailSyncer:
         atomic_write_json(ctx.store.absolute(path), mailboxes)
         return response.state
 
-    async def _sync_batch(
+    async def _sync_missing(
         self, ctx: SyncContext, email_ids: list[str], outcome: ItemOutcome
     ) -> None:
-        try:
-            response = await ctx.client.call(
-                "Email/get",
-                {"ids": email_ids, "properties": EMAIL_PROPERTIES},
-                account_id=ctx.account_id,
-            )
-        except JMAPError as error:
-            reraise_if_authentication_failure(error)
-            outcome.fail_batch(ctx, email_ids, describe_error(error))
-            ctx.reporter.advance(self.data_type, len(email_ids))
+        if not email_ids:
             return
-        outcome.gone.update(response.not_found)
-        ctx.reporter.advance(self.data_type, len(response.not_found))
+        page_size = self._page_size_for(ctx)
+        workers = ctx.limiter.total_tokens
+        sender, receiver = anyio.create_memory_object_stream[Email](max_buffer_size=page_size)
         downloaded: list[_Downloaded] = []
         try:
             async with anyio.create_task_group() as group:
-                for email in response.items:
-                    group.start_soon(self._download, ctx, email, downloaded, outcome)
+                group.start_soon(self._feed, ctx, email_ids, sender, outcome)
+                for _ in range(int(workers)):
+                    group.start_soon(self._worker, ctx, receiver.clone(), downloaded, outcome)
+                receiver.close()
         except* AuthenticationFailed as failures:
             raise failures.exceptions[0] from None
+        finally:
+            with anyio.CancelScope(shield=True):
+                await self._commit(ctx, downloaded)
+
+    async def _feed(
+        self,
+        ctx: SyncContext,
+        email_ids: list[str],
+        sender: MemoryObjectSendStream[Email],
+        outcome: ItemOutcome,
+    ) -> None:
+        page_size = self._page_size_for(ctx)
+        async with sender:
+            for start in range(0, len(email_ids), page_size):
+                page = email_ids[start : start + page_size]
+                try:
+                    response = await ctx.client.call(
+                        "Email/get",
+                        {"ids": page, "properties": EMAIL_PROPERTIES},
+                        account_id=ctx.account_id,
+                    )
+                except JMAPError as error:
+                    reraise_if_authentication_failure(error)
+                    outcome.fail_batch(ctx, page, describe_error(error))
+                    ctx.reporter.advance(self.data_type, len(page))
+                    continue
+                outcome.gone.update(response.not_found)
+                ctx.reporter.advance(self.data_type, len(response.not_found))
+                for email in response.items:
+                    await sender.send(email)
+
+    async def _worker(
+        self,
+        ctx: SyncContext,
+        receiver: MemoryObjectReceiveStream[Email],
+        sink: list[_Downloaded],
+        outcome: ItemOutcome,
+    ) -> None:
+        async with receiver:
+            async for email in receiver:
+                await self._download(ctx, email, sink, outcome)
+                if len(sink) >= COMMIT_EVERY:
+                    await self._commit(ctx, sink)
+
+    @staticmethod
+    async def _commit(ctx: SyncContext, sink: list[_Downloaded]) -> None:
+        if not sink:
+            return
+        results = sink[:]
+        sink.clear()
+        await to_thread.run_sync(ctx.store.sync_files, [result.path for result in results])
         with ctx.state.transaction():
-            for result in downloaded:
-                self._upsert(ctx, result)
-        ctx.stats.new += len(downloaded)
+            for result in results:
+                MailSyncer._upsert(ctx, result)
+        ctx.stats.new += len(results)
 
     async def _download(
         self, ctx: SyncContext, email: Email, sink: list[_Downloaded], outcome: ItemOutcome
@@ -343,6 +389,7 @@ class MailSyncer:
                     account_id=ctx.account_id,
                     directory=ctx.store.temp_dir(ctx.account_id, "mail"),
                     compress=compress,
+                    sync=False,
                 )
                 size = blob.size
                 try:
@@ -353,6 +400,7 @@ class MailSyncer:
                             blob.path,
                             blob.sha256,
                             compressed=blob.compressed,
+                            durable=False,
                         )
                     )
                 except BaseException:
@@ -367,7 +415,8 @@ class MailSyncer:
         ctx.stats.bytes += size
         ctx.reporter.advance(self.data_type, bytes=size)
 
-    def _upsert(self, ctx: SyncContext, result: _Downloaded) -> None:
+    @staticmethod
+    def _upsert(ctx: SyncContext, result: _Downloaded) -> None:
         email = result.email
         assert email.id is not None
         ctx.state.upsert_item(

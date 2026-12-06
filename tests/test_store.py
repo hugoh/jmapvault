@@ -208,3 +208,19 @@ def test_decode_component_rejects_malformed():
         decode_component("ab^")
     with pytest.raises(ValueError):
         decode_component("^^a")
+
+
+def test_sync_files_syncs_each_file_and_each_directory_once(tmp_path, monkeypatch):
+    vault = Store(tmp_path)
+    synced = []
+    monkeypatch.setattr("jmapvault.store.os.fsync", synced.append)
+    paths = []
+    for index in range(3):
+        digest = f"ab{index:02d}" + "0" * 60
+        temp = temp_file(vault.temp_dir("a1", "mail"), bytes([index]))
+        paths.append(vault.put_blob_file("a1", temp, digest, compressed=False, durable=False))
+    assert synced == []
+
+    vault.sync_files(paths)
+
+    assert len(synced) == 3 + len({vault.absolute(p).parent for p in paths})

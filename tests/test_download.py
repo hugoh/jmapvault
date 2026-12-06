@@ -1,6 +1,7 @@
 import hashlib
 from pathlib import Path
 
+import anyio
 import httpx
 import pytest
 import respx
@@ -209,3 +210,38 @@ async def test_zstd_unavailable_fails_before_requesting(client, tmp_path, monkey
 
     assert route.call_count == 0
     assert leftovers(tmp_path) == []
+
+
+async def test_stalled_stream_is_abandoned_and_retried(client, tmp_path, monkeypatch):
+    monkeypatch.setattr("jmapvault.retry.STALL_GRACE_SECONDS", 0.2)
+    attempts = []
+
+    def handler(request, **_groups):
+        attempts.append(request)
+        if len(attempts) == 1:
+
+            async def stalled():
+                yield CHUNKS[0]
+                await anyio.sleep(30)
+                yield CHUNKS[1]
+
+            return httpx.Response(200, content=stalled())
+        return streamed(CHUNKS)
+
+    respx.get(url__regex=DOWNLOAD_RE).mock(side_effect=handler)
+
+    with anyio.fail_after(5):
+        blob = await fetch(client, tmp_path)
+
+    assert len(attempts) == 2
+    assert blob.path.read_bytes() == BODY
+    assert leftovers(tmp_path) == [blob.path.name]
+
+
+async def test_sync_false_skips_the_file_fsync(client, tmp_path, monkeypatch):
+    respx.get(url__regex=DOWNLOAD_RE).mock(return_value=streamed(CHUNKS))
+    monkeypatch.setattr("jmapvault.retry.os.fsync", lambda fd: pytest.fail("fsync called"))
+
+    blob = await fetch(client, tmp_path, sync=False)
+
+    assert blob.path.read_bytes() == BODY

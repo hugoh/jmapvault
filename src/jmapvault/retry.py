@@ -5,8 +5,10 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+import anyio
 import httpx
 import stamina
+from anyio import to_thread
 from jmap import JMAPError
 from jmap.aio import AsyncJMAPClient
 from jmap.blobs import download_url
@@ -25,6 +27,8 @@ ERROR_BODY_LIMIT = 512
 TEMP_PREFIX = ".dl-"
 TEMP_SUFFIX = ".tmp"
 SERVER_ERROR = 500
+STALL_GRACE_SECONDS = 60.0
+MIN_BYTES_PER_SECOND = 32 * 1024
 
 
 def remove_stale_downloads(destination: Path) -> None:
@@ -91,10 +95,12 @@ async def download_blob_to(
     directory: Path,
     compress: bool = False,
     max_bytes: int = MAX_BLOB_BYTES,
+    sync: bool = True,
 ) -> DownloadedBlob:
     """Stream a blob into a temp file in ``directory`` without buffering it in memory.
 
-    The sha256 is of the uncompressed bytes. Every retry starts over with a new
+    The file is fsynced unless ``sync=False``, for callers that sync in bulk later. The
+    sha256 is of the uncompressed bytes. Every retry starts over with a new
     temp file; failed attempts leave nothing behind.
     """
     if compress:
@@ -102,7 +108,9 @@ async def download_blob_to(
     url = download_url(client.session, account_id, blob_id, name=name, content_type=content_type)
     async for attempt in _blob_attempts(retries):
         with attempt:
-            return await _stream_to_temp_file(client.http, url, directory, compress, max_bytes)
+            return await _stream_to_temp_file(
+                client.http, url, directory, compress, max_bytes, sync
+            )
     raise JMAPError("download retries exhausted")
 
 
@@ -119,7 +127,12 @@ def _blob_attempts(retries: RetriesConfig):
 
 
 async def _stream_to_temp_file(
-    http: httpx.AsyncClient, url: str, directory: Path, compress: bool, max_bytes: int
+    http: httpx.AsyncClient,
+    url: str,
+    directory: Path,
+    compress: bool,
+    max_bytes: int,
+    sync: bool,
 ) -> DownloadedBlob:
     fd, temp_name = tempfile.mkstemp(dir=directory, prefix=TEMP_PREFIX, suffix=TEMP_SUFFIX)
     temp_path = Path(temp_name)
@@ -127,7 +140,8 @@ async def _stream_to_temp_file(
         with os.fdopen(fd, "wb") as handle:
             digest, size = await _copy_response(http, url, handle, compress, max_bytes)
             handle.flush()
-            os.fsync(handle.fileno())
+            if sync:
+                await to_thread.run_sync(os.fsync, handle.fileno())
     except httpx.HTTPError as error:
         temp_path.unlink(missing_ok=True)
         raise TransportError(str(error) or type(error).__name__) from error
@@ -150,18 +164,23 @@ async def _copy_response(
     )
     if compressor is not None:
         sink = compressor
-    async with http.stream("GET", url) as response:
-        if response.is_error or response.is_redirect:
-            raise await _refusal(response)
-        declared = response.headers.get("content-length")
-        if declared is not None and declared.isdigit() and int(declared) > max_bytes:
-            raise BlobTooLargeError(f"blob is {declared} bytes, over the {max_bytes} byte cap")
-        async for chunk in response.aiter_bytes():
-            size += len(chunk)
-            if size > max_bytes:
-                raise BlobTooLargeError(f"blob exceeds the {max_bytes} byte cap")
-            digest.update(chunk)
-            sink.write(chunk)
+    started = anyio.current_time()
+    with anyio.CancelScope(deadline=started + STALL_GRACE_SECONDS) as watchdog:
+        async with http.stream("GET", url) as response:
+            if response.is_error or response.is_redirect:
+                raise await _refusal(response)
+            declared = response.headers.get("content-length")
+            if declared is not None and declared.isdigit() and int(declared) > max_bytes:
+                raise BlobTooLargeError(f"blob is {declared} bytes, over the {max_bytes} byte cap")
+            async for chunk in response.aiter_bytes():
+                size += len(chunk)
+                if size > max_bytes:
+                    raise BlobTooLargeError(f"blob exceeds the {max_bytes} byte cap")
+                digest.update(chunk)
+                sink.write(chunk)
+                watchdog.deadline = started + STALL_GRACE_SECONDS + size / MIN_BYTES_PER_SECOND
+    if watchdog.cancelled_caught:
+        raise TransportError("download stalled")
     if compressor is not None:
         compressor.close()
     return digest.hexdigest(), size
