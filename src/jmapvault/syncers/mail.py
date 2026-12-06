@@ -177,7 +177,11 @@ class MailSyncer:
         mailbox_state = plan.mailbox_state
         if plan.mailboxes_changed:
             mailbox_state = await self._write_mailboxes(ctx)
-        ctx.reporter.start(self.data_type, len(plan.missing_ids) + len(plan.refresh_ids))
+        ctx.reporter.start(
+            self.data_type,
+            len(plan.missing_ids) + len(plan.refresh_ids),
+            await self._missing_bytes(ctx, plan.missing_ids),
+        )
         outcome = ItemOutcome()
         try:
             page_size = self._page_size_for(ctx)
@@ -203,6 +207,24 @@ class MailSyncer:
             self._write_index(ctx)
         if ctx.profile.allow_delete:
             self._purge_expired(ctx)
+
+    async def _missing_bytes(self, ctx: SyncContext, email_ids: list[str]) -> int | None:
+        if not email_ids:
+            return None
+        page_size = self._page_size_for(ctx)
+        total = 0
+        try:
+            for start in range(0, len(email_ids), page_size):
+                response = await ctx.client.call(
+                    "Email/get",
+                    {"ids": email_ids[start : start + page_size], "properties": ["size"]},
+                    account_id=ctx.account_id,
+                )
+                total += sum(email.size or 0 for email in response.items)
+        except JMAPError as error:
+            reraise_if_authentication_failure(error)
+            return None
+        return total
 
     def _purge_expired(self, ctx: SyncContext) -> None:
         for item in expired_tombstones(ctx, EMAIL_STATE):

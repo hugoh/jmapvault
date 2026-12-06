@@ -81,7 +81,7 @@ split automatically.
 |---|---|---|
 | JMAP | `jmaplib` (import `jmap`), pinned | Async client, discovery, `/changes`, blobs, OAuth2. Calendars need `experimental=True`, which `session.connect` passes only when the profile's `types` includes `calendars`. |
 | CLI | `typer` | |
-| Progress | `rich.progress` | Falls back to log lines when stdout is not a TTY. |
+| Progress | `rich.progress` | Falls back to log lines when stdout is not a TTY. Log lines show durations via `humanize`. Mail fetches the `size` of the missing emails before downloading, so the log ETA is bytes-based (item sizes vary too much for an item-count ETA); other types estimate from item counts. |
 | Logging | stdlib `logging` + `rich.logging.RichHandler`; `--log-format json` for scheduled runs | |
 | Retries | `jmaplib` `RetryPolicy` (API calls), `stamina` (blob downloads only) | jmaplib's client does not retry downloads; both use the profile's `retries` settings. |
 | Concurrency | `anyio` task groups + `CapacityLimiter` | |

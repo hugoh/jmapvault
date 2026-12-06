@@ -18,9 +18,11 @@ class RecordingReporter:
     def __init__(self) -> None:
         self.events: list[tuple] = []
         self.messages: list[str] = []
+        self.total_bytes: dict[str, int | None] = {}
 
-    def start(self, data_type: str, total: int | None) -> None:
+    def start(self, data_type: str, total: int | None, total_bytes: int | None = None) -> None:
         self.events.append(("start", data_type, total))
+        self.total_bytes[data_type] = total_bytes
 
     def advance(self, data_type: str, n: int = 1, bytes: int = 0) -> None:
         self.events.append(("advance", data_type, n, bytes))

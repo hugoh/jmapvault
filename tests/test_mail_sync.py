@@ -293,6 +293,29 @@ async def test_reporter_sees_progress(server, destination):
     assert sum(event[3] for event in advanced) == len(RAW_1) + len(RAW_2)
 
 
+async def test_reporter_is_told_the_total_bytes_to_download(server, destination):
+    server.add_email("A1", RAW_1)
+    server.add_email("A1", RAW_2)
+    reporter = RecordingReporter()
+
+    await backup(make_profile(destination), reporter=reporter)
+
+    assert reporter.total_bytes["mail"] == len(RAW_1) + len(RAW_2)
+
+
+async def test_total_bytes_is_unknown_when_sizes_cannot_be_fetched(server, destination):
+    server.add_email("A1", RAW_1)
+    profile = make_profile(destination)
+    await backup(profile)
+    server.add_email("A1", RAW_2)
+    server.api_failures = {"Email/get": "serverFail"}
+    reporter = RecordingReporter()
+
+    await backup(profile, reporter=reporter)
+
+    assert reporter.total_bytes["mail"] is None
+
+
 async def test_failed_download_leaves_no_temp_files_and_zstd_streams(server, destination):
     bad = server.add_email("A1", RAW_1)
     server.add_email("A1", RAW_2)
