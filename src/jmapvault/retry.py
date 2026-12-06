@@ -80,24 +80,6 @@ class DownloadedBlob:
         self.path.unlink(missing_ok=True)
 
 
-async def download_blob(
-    client: AsyncJMAPClient,
-    retries: RetriesConfig,
-    blob_id: str,
-    *,
-    name: str,
-    content_type: str,
-    account_id: Id,
-) -> bytes:
-    """Blob downloads bypass jmaplib's retry loop, so they get the same policy here."""
-    async for attempt in _blob_attempts(retries):
-        with attempt:
-            return await client.download(
-                blob_id, name=name, content_type=content_type, account_id=account_id
-            )
-    raise JMAPError("download retries exhausted")
-
-
 async def download_blob_to(
     client: AsyncJMAPClient,
     retries: RetriesConfig,

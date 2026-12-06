@@ -284,14 +284,6 @@ class StateDB:
         ).fetchone()
         return _item_from_row(row) if row else None
 
-    def find_item_by_sha256(self, sha256: str) -> Item | None:
-        row = self._connection.execute(
-            "SELECT * FROM items WHERE sha256 = ? "
-            "ORDER BY deleted_at IS NOT NULL, first_seen LIMIT 1",
-            (sha256,),
-        ).fetchone()
-        return _item_from_row(row) if row else None
-
     def is_path_shared(self, account_id: str, data_type: str, item_id: str, path: str) -> bool:
         """Whether another item, live or tombstoned, still points at ``path``."""
         row = self._connection.execute(
