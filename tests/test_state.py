@@ -290,3 +290,14 @@ def test_tombstones_older_than_can_be_limited_to_one_account_and_type(
     found = db.tombstones_older_than(30, account_id="a1", data_type="Email")
 
     assert [i.item_id for i in found] == ["e1"]
+
+
+def test_in_memory_database_touches_nothing_on_disk(tmp_path: Path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    before = stat.S_IMODE(tmp_path.stat().st_mode)
+
+    with StateDB(Path(":memory:")) as state:
+        state.set_sync_state("a1", "Email", "s1")
+
+    assert list(tmp_path.iterdir()) == []
+    assert stat.S_IMODE(tmp_path.stat().st_mode) == before

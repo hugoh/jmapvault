@@ -13,6 +13,7 @@ from jmapvault.meta import META_DIR
 from jmapvault.store import ensure_private_dir
 
 STATE_DB_NAME = "state.db"
+IN_MEMORY = ":memory:"
 
 Clock = Callable[[], datetime]
 Migration = Callable[[sqlite3.Connection], None]
@@ -171,9 +172,10 @@ class StateDB:
             )
             self._connection.row_factory = sqlite3.Row
             return
-        ensure_private_dir(path.parent)
-        os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
-        path.chmod(0o600)
+        if str(path) != IN_MEMORY:
+            ensure_private_dir(path.parent)
+            os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
+            path.chmod(0o600)
         self._connection = sqlite3.connect(path, isolation_level=None)
         self._connection.row_factory = sqlite3.Row
         try:

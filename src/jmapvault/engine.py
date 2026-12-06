@@ -16,7 +16,7 @@ from jmapvault.exit_codes import ExitCode
 from jmapvault.lock import run_lock
 from jmapvault.retry import remove_stale_downloads
 from jmapvault.runreport import ErrorEntry, RunReport, TypeStats, write_run_report
-from jmapvault.state import StateDB, state_db_path, utc_now
+from jmapvault.state import IN_MEMORY, StateDB, state_db_path, utc_now
 from jmapvault.store import Store
 
 logger = logging.getLogger(__name__)
@@ -179,7 +179,7 @@ def _dry_run_state(destination: Path) -> StateDB:
     path = state_db_path(destination)
     if path.exists():
         return StateDB(path, read_only=True)
-    return StateDB(Path(":memory:"))
+    return StateDB(Path(IN_MEMORY))
 
 
 async def _execute(
