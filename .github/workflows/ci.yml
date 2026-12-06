@@ -6,6 +6,17 @@ on:
     branches:
       - main
   pull_request:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: Version bump; auto derives it from the commits since the last tag
+        type: choice
+        options: [auto, patch, minor, major]
+        default: auto
+      tag:
+        description: Existing tag to release instead of bumping (overrides bump)
+        type: string
+        required: false
 
 permissions: {}
 
@@ -41,10 +52,13 @@ jobs:
 
   release:
     needs: ci-gate
-    if: github.event_name == 'push'
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     uses: hugoh/gh-workflows/.github/workflows/release.yml@dc88449107d4f550eba9b0dfd4ce8988d0c4a3f1 # v1.42.3
     permissions:
       contents: write
+    with:
+      bump: ${{ inputs.bump || 'auto' }}
+      tag: ${{ inputs.tag || '' }}
 
   # Trusted publishing doesn't work from a reusable workflow
   # (pypi/warehouse#11096), so publishing stays in this top-level workflow.
