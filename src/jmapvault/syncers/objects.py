@@ -157,7 +157,10 @@ class ObjectSyncer:
     async def _plan_listing(self, ctx: SyncContext) -> ObjectsPlan:
         pending = ctx.state.pending_ids(ctx.account_id, self.object_type)
         listed = await list_everything(ctx, self.object_type, self._page_size_for(ctx), {}, pending)
-        present = [i for i in listed.ids if self._is_present(ctx, i)]
+        live = {
+            item.item_id: item for item in ctx.state.live_items(ctx.account_id, self.object_type)
+        }
+        present = [i for i in listed.ids if self._item_present(ctx, live.get(i))]
         present_set = set(present)
         return ObjectsPlan(
             count=0,
@@ -184,6 +187,9 @@ class ObjectSyncer:
 
     def _is_present(self, ctx: SyncContext, object_id: str) -> bool:
         item = ctx.state.get_item(ctx.account_id, self.object_type, object_id)
+        return self._item_present(ctx, item)
+
+    def _item_present(self, ctx: SyncContext, item: Item | None) -> bool:
         if item is None or item.deleted_at is not None:
             return False
         files = item_files(item)

@@ -11,6 +11,7 @@ from jmapvault.changes import ChangeSet, ResyncRequired, collect_changes
 from jmapvault.engine import Plan, SyncContext, describe_error
 from jmapvault.errors import AuthenticationFailed, reraise_if_authentication_failure
 from jmapvault.retry import download_blob_to
+from jmapvault.state import Item
 from jmapvault.store import atomic_write_json, atomic_write_jsonl
 from jmapvault.syncers.consistency import ItemOutcome, list_everything, settle_pending
 from jmapvault.syncers.retire import expired_tombstones
@@ -148,7 +149,8 @@ class MailSyncer:
         listed = await list_everything(
             ctx, EMAIL_STATE, self._page_size_for(ctx), {"sort": RECEIVED_AT_ASCENDING}, pending
         )
-        present = [i for i in listed.ids if self._is_present(ctx, i)]
+        live = {item.item_id: item for item in ctx.state.live_items(ctx.account_id, EMAIL_STATE)}
+        present = [i for i in listed.ids if self._item_present(ctx, live.get(i))]
         present_set = set(present)
         return MailPlan(
             count=0,
@@ -162,7 +164,10 @@ class MailSyncer:
         )
 
     def _is_present(self, ctx: SyncContext, email_id: str) -> bool:
-        item = ctx.state.get_item(ctx.account_id, EMAIL_STATE, email_id)
+        return self._item_present(ctx, ctx.state.get_item(ctx.account_id, EMAIL_STATE, email_id))
+
+    @staticmethod
+    def _item_present(ctx: SyncContext, item: Item | None) -> bool:
         return (
             item is not None and item.deleted_at is None and ctx.store.absolute(item.path).exists()
         )
