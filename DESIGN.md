@@ -61,6 +61,10 @@ file in the destination.
 session-level map is not enough: it applies to every account). The primary
 account is the first of those URNs with a `primaryAccounts` entry.
 
+Masked emails (`MaskedEmail/get`) are a Fastmail extension jmaplib has no spec
+for, so `rawcall.raw_call` posts the request itself with the extension URN in
+`using`; unlike other API calls it is not retried.
+
 jmaplib facts the engine relies on: `client.call(name, args, account_id=...)`
 returns the typed response (`GetResponse.items/.state/.not_found`,
 `QueryResponse.ids/.total`) and raises `MethodError` (a `JMAPError`) for a
@@ -193,6 +197,7 @@ simple to reason about and to restore.
       identities.json
       vacation.json
       quota.json
+      maskedemail.json
     .trash/                  # not used by mail (see below)
 ```
 
@@ -264,9 +269,10 @@ a floating time. Everything else is only in the JSON.
 
 Sieve: scripts are listed in full on every run (RFC 9661 has no `/changes`);
 a blob is downloaded only when its `blobId` changed. Settings: identities,
-vacation response and quotas are fetched in full every run and a file is
-rewritten only when its content changed. The `settings` syncer runs for an
-account advertising any of `submission`, `vacationresponse` or `quota`, and
+vacation response, quotas and Fastmail masked emails are fetched in full every
+run and a file is rewritten only when its content changed. The `settings`
+syncer runs for an account advertising any of `submission`,
+`vacationresponse`, `quota` or `https://www.fastmail.com/dev/maskedemail`, and
 fetches each part only when its own capability is advertised.
 
 ## State
@@ -414,6 +420,7 @@ with its backup status:
 | `urn:ietf:params:jmap:submission` | supported (identities) |
 | `urn:ietf:params:jmap:vacationresponse` | supported |
 | `urn:ietf:params:jmap:quota` | supported (informational) |
+| `https://www.fastmail.com/dev/maskedemail` | supported |
 | `urn:ietf:params:jmap:filenode` | not supported |
 | `urn:ietf:params:jmap:websocket` and others | not applicable |
 | unknown URIs | not supported (listed) |

@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from tests.fake_jmap_pim import QUOTA, SUBMISSION, VACATION
+from tests.fake_jmap_pim import MASKED_EMAIL, QUOTA, SUBMISSION, VACATION
 from tests.mail_helpers import backup, make_profile, snapshot
 
 pytestmark = pytest.mark.anyio
@@ -153,3 +153,65 @@ async def test_skipped_when_no_settings_capability_is_advertised(pim, destinatio
     report = await backup(profile_for(destination))
 
     assert "^a1/settings" not in report.stats
+
+
+def seed_masked_emails(pim):
+    pim.accounts["A1"].capabilities[MASKED_EMAIL] = {}
+    pim.masked_emails["A1"] = [
+        {"id": "m2", "email": "b@fastmail.com", "state": "enabled", "forDomain": "b.test"},
+        {"id": "m1", "email": "a@fastmail.com", "state": "disabled", "forDomain": "a.test"},
+    ]
+
+
+async def test_masked_emails_are_written(pim, destination):
+    seed(pim)
+    seed_masked_emails(pim)
+
+    report = await backup(profile_for(destination))
+
+    assert report.exit_code == 0
+    assert report.stats["A1/settings"].new == 4
+    assert [m["id"] for m in read(destination, "maskedemail")] == ["m1", "m2"]
+    assert read(destination, "maskedemail")[0]["state"] == "disabled"
+
+
+async def test_masked_email_request_declares_its_capability(pim, destination):
+    seed_masked_emails(pim)
+
+    await backup(profile_for(destination))
+
+    request = next(u for u in pim.using_seen if MASKED_EMAIL in u)
+    assert "urn:ietf:params:jmap:core" in request
+
+
+async def test_masked_emails_not_fetched_when_not_advertised(pim, destination):
+    seed(pim)
+
+    report = await backup(profile_for(destination))
+
+    assert report.stats["A1/settings"].new == 3
+    assert "MaskedEmail/get" not in pim.methods_called()
+    assert not (destination / "^a1/settings/maskedemail.json").exists()
+
+
+async def test_account_with_only_masked_email_is_synced(pim, destination):
+    for urn in (SUBMISSION, VACATION, QUOTA):
+        del pim.accounts["A1"].capabilities[urn]
+    seed_masked_emails(pim)
+
+    report = await backup(profile_for(destination))
+
+    assert report.exit_code == 0
+    assert report.stats["A1/settings"].new == 1
+
+
+async def test_masked_email_failure_is_recorded(pim, destination):
+    seed(pim)
+    seed_masked_emails(pim)
+    pim.api_failures["MaskedEmail/get"] = "serverFail"
+
+    report = await backup(profile_for(destination))
+
+    assert report.exit_code == 1
+    assert report.stats["A1/settings"].errors == 1
+    assert (destination / "^a1/settings/quota.json").exists()

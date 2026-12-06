@@ -133,7 +133,7 @@ itself dynamically (RFC 7591), which the server must support.
 | Contacts | JSContact JSON, one file per card | vCard 4.0 `.vcf`; `export contacts` |
 | Calendars (beta) | JSCalendar JSON, one file per event | iCalendar `.ics`; `export calendars` |
 | Sieve scripts | `.sieve` plus `scripts.json` | none |
-| Settings | identities, vacation response, quota as JSON | none |
+| Settings | identities, vacation response, quota, Fastmail masked emails as JSON | none |
 
 Recurring events are stored as one master event with its recurrence rule and
 overrides, never expanded. Properties that vCard or iCalendar cannot express
@@ -200,7 +200,7 @@ jmapvault --profile personal export calendars --output ~/calendars-out
     contacts/<addressBookId>/<contactId>.json|.vcf
     calendars/<calendarId>/<eventId>.json|.ics
     sieve/<scriptId>.sieve
-    settings/identities.json|vacation.json|quota.json
+    settings/identities.json|vacation.json|quota.json|maskedemail.json
     .trash/
 ```
 

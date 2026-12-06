@@ -3,8 +3,10 @@ from typing import Any
 
 from jmap.core.errors import JMAPError
 
+from jmapvault.discovery import MASKED_EMAIL
 from jmapvault.engine import Plan, SyncContext, describe_error
 from jmapvault.errors import reraise_if_authentication_failure
+from jmapvault.rawcall import raw_call
 from jmapvault.store import json_bytes, write_bytes_if_changed
 
 SUBMISSION = "urn:ietf:params:jmap:submission"
@@ -19,30 +21,45 @@ class SettingsPlan(Plan):
 
 
 class SettingsSyncer:
-    """Identities, vacation response and quotas: small, so fetched in full every run.
+    """Identities, vacation, quotas and masked emails: small, so fetched in full every run.
 
-    Runs for an account advertising any of submission, vacationresponse or quota, and
-    fetches each part only when its own capability is advertised.
+    Runs for an account advertising any of submission, vacationresponse, quota or Fastmail
+    maskedemail, and fetches each part only when its own capability is advertised.
     """
 
     data_type = "settings"
-    capabilities = (SUBMISSION, VACATION, QUOTA)
+    capabilities = (SUBMISSION, VACATION, QUOTA, MASKED_EMAIL)
 
     async def plan(self, ctx: SyncContext) -> SettingsPlan:
         plan = SettingsPlan(count=0, summary="")
         fetches = [("identities", "Identity/get", SUBMISSION)]
         fetches.append(("vacation", "VacationResponse/get", VACATION))
         fetches.append(("quota", "Quota/get", QUOTA))
+        fetches.append(("maskedemail", "MaskedEmail/get", MASKED_EMAIL))
         for name, method, urn in fetches:
             if not self._advertised(ctx, urn):
                 continue
             try:
-                response = await ctx.client.call(method, {"ids": None}, account_id=ctx.account_id)
+                if urn == MASKED_EMAIL:
+                    rows = sorted(
+                        await raw_call(
+                            ctx.client,
+                            method,
+                            {"ids": None},
+                            capability=urn,
+                            account_id=ctx.account_id,
+                        ),
+                        key=_row_id,
+                    )
+                else:
+                    response = await ctx.client.call(
+                        method, {"ids": None}, account_id=ctx.account_id
+                    )
+                    rows = sorted((item.to_wire() for item in response.items), key=_row_id)
             except JMAPError as error:
                 reraise_if_authentication_failure(error)
                 ctx.record_error(f"{method}: {describe_error(error)}")
                 continue
-            rows = sorted((item.to_wire() for item in response.items), key=_row_id)
             value: Any = (rows[0] if rows else None) if name == "vacation" else rows
             if value is None:
                 continue
