@@ -27,6 +27,12 @@ TEMP_SUFFIX = ".tmp"
 SERVER_ERROR = 500
 
 
+def remove_stale_downloads(destination: Path) -> None:
+    """Delete temp files an interrupted run left behind; the run lock must be held."""
+    for stale in destination.glob(f"*/*/{TEMP_PREFIX}*{TEMP_SUFFIX}"):
+        stale.unlink(missing_ok=True)
+
+
 class JitteredRetryPolicy(RetryPolicy):
     """jmaplib's policy with the exponential delay spread over its upper half.
 
@@ -72,24 +78,6 @@ class DownloadedBlob:
 
     def discard(self) -> None:
         self.path.unlink(missing_ok=True)
-
-
-async def download_blob(
-    client: AsyncJMAPClient,
-    retries: RetriesConfig,
-    blob_id: str,
-    *,
-    name: str,
-    content_type: str,
-    account_id: Id,
-) -> bytes:
-    """Blob downloads bypass jmaplib's retry loop, so they get the same policy here."""
-    async for attempt in _blob_attempts(retries):
-        with attempt:
-            return await client.download(
-                blob_id, name=name, content_type=content_type, account_id=account_id
-            )
-    raise JMAPError("download retries exhausted")
 
 
 async def download_blob_to(

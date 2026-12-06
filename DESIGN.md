@@ -172,7 +172,7 @@ simple to reason about and to restore.
 
 ```text
 <destination>/
-  .jmapvault/
+  .jmapvault/                # mode 0700; state.db and lock are 0600
     meta.toml
     state.db                 # SQLite, WAL mode
     runs/2026-12-05T10-00-00Z.json
@@ -202,6 +202,8 @@ simple to reason about and to restore.
 ```
 
 All writes go to a temp file in the same directory, `fsync`, then `rename`.
+A real (non-dry) run first deletes `.dl-*.tmp` files an interrupted run left
+behind, once it holds the lock.
 
 Every JMAP id used as a path component (account, address book, calendar,
 object and script ids) is encoded so that two ids differing only in case
@@ -365,8 +367,8 @@ Per account, per data type:
    - The new state is stored in the same transaction as the tombstones and
      `pending` updates (see *State*).
    - Deletion policy: with `allow_delete = true`, a tombstone older than
-     `delete_grace_days` is purged from `items` and its file removed, unless a
-     live item (any account) still points at the same file. With
+     `delete_grace_days` is purged from `items` and its file removed, unless any
+     other item, live or still in its grace period, points at the same file. With
      `allow_delete = false` tombstones stay in `state.db` forever and are left
      out of `index.jsonl`. Mail files are never moved to `.trash/`: they are
      content-addressed and shared between items, so moving one would break the

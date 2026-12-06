@@ -6,6 +6,7 @@ from pathlib import Path
 
 from jmapvault.errors import JmapvaultError
 from jmapvault.meta import META_DIR
+from jmapvault.store import ensure_private_dir
 
 LOCK_FILE = "lock"
 
@@ -17,8 +18,8 @@ class LockHeldError(JmapvaultError):
 @contextmanager
 def run_lock(destination: Path) -> Generator[None]:
     path = destination / META_DIR / LOCK_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o644)
+    ensure_private_dir(path.parent)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)

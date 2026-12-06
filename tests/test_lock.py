@@ -1,3 +1,5 @@
+import os
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -31,3 +33,15 @@ def test_other_process_is_refused(tmp_path: Path):
     free = subprocess.run([sys.executable, "-c", code, str(tmp_path)], check=False)
     assert held.returncode == 7
     assert free.returncode == 0
+
+
+def test_lock_file_is_private(tmp_path: Path):
+    old = os.umask(0o022)
+    try:
+        with run_lock(tmp_path):
+            pass
+    finally:
+        os.umask(old)
+    meta = tmp_path / ".jmapvault"
+    assert stat.S_IMODE(meta.stat().st_mode) == 0o700
+    assert stat.S_IMODE((meta / "lock").stat().st_mode) == 0o600

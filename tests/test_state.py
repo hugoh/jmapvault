@@ -1,4 +1,6 @@
+import os
 import sqlite3
+import stat
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -91,14 +93,31 @@ def test_upsert_item_keeps_first_seen_and_revives(db: StateDB, clock: FakeClock)
     assert item.meta == {"k": []}
 
 
-def test_find_by_sha256_prefers_live(db: StateDB):
-    db.upsert_item("a1", "Email", "e1", path="p", sha256="h", meta={})
-    db.upsert_item("a2", "Email", "e2", path="q", sha256="h", meta={})
-    db.tombstone_items("a1", "Email", ["e1"])
-    found = db.find_item_by_sha256("h")
-    assert found is not None
-    assert found.item_id == "e2"
-    assert db.find_item_by_sha256("missing") is None
+def test_state_files_are_private_even_under_a_permissive_umask(tmp_path: Path):
+    meta_dir = tmp_path / ".jmapvault"
+    meta_dir.mkdir()
+    meta_dir.chmod(0o755)
+    (meta_dir / "state.db").touch(mode=0o644)
+    old = os.umask(0o022)
+    try:
+        with StateDB(meta_dir / "state.db") as state:
+            state.upsert_item("a1", "Email", "e1", path="p", sha256="h", meta={})
+            modes = {f.name: stat.S_IMODE(f.stat().st_mode) for f in meta_dir.iterdir()}
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE(meta_dir.stat().st_mode) == 0o700
+    assert modes
+    assert all(mode == 0o600 for mode in modes.values()), modes
+
+
+def test_new_meta_dir_is_private(tmp_path: Path):
+    old = os.umask(0o022)
+    try:
+        with StateDB(tmp_path / ".jmapvault" / "state.db"):
+            pass
+    finally:
+        os.umask(old)
+    assert stat.S_IMODE((tmp_path / ".jmapvault").stat().st_mode) == 0o700
 
 
 def test_live_ids_and_tombstones(db: StateDB, clock: FakeClock):
@@ -173,15 +192,15 @@ def test_read_only_open_reads_without_writing(tmp_path: Path):
     assert sorted(p.name for p in path.parent.iterdir()) == before
 
 
-def test_has_live_item_with_path_ignores_tombstones(tmp_path: Path):
+def test_path_is_shared_while_any_other_item_keeps_it_even_a_tombstone(tmp_path: Path):
     with StateDB(tmp_path / "state.db") as db:
         db.upsert_item("a1", "Email", "e1", path="a1/mail/x.eml", sha256="x", meta={})
+        assert not db.is_path_shared("a1", "Email", "e1", "a1/mail/x.eml")
         db.upsert_item("a1", "Email", "e2", path="a1/mail/x.eml", sha256="x", meta={})
-        assert db.has_live_item_with_path("a1/mail/x.eml")
-        db.tombstone_items("a1", "Email", ["e1"])
-        assert db.has_live_item_with_path("a1/mail/x.eml")
         db.tombstone_items("a1", "Email", ["e2"])
-        assert not db.has_live_item_with_path("a1/mail/x.eml")
+        assert db.is_path_shared("a1", "Email", "e1", "a1/mail/x.eml")
+        db.purge_item("a1", "Email", "e2")
+        assert not db.is_path_shared("a1", "Email", "e1", "a1/mail/x.eml")
 
 
 def test_read_only_sees_committed_data_still_in_the_wal(tmp_path):
@@ -237,3 +256,48 @@ def test_read_only_v1_database_reports_no_pending(tmp_path: Path):
     with StateDB(path, read_only=True) as state:
         assert state.pending_ids("a1", "Email") == []
         assert state.pending_counts() == {}
+
+
+def test_live_items_by_received_at_streams_in_order_and_skips_tombstones(db: StateDB):
+    db.upsert_item("a1", "Email", "e2", path="p2", sha256="h", meta={"receivedAt": "2026-01-02"})
+    db.upsert_item("a1", "Email", "e1", path="p1", sha256="h", meta={"receivedAt": "2026-01-02"})
+    db.upsert_item("a1", "Email", "e3", path="p3", sha256="h", meta={"receivedAt": "2026-01-01"})
+    db.upsert_item("a1", "Email", "e4", path="p4", sha256="h", meta={})
+    db.upsert_item("a1", "Email", "e5", path="p5", sha256="h", meta={"receivedAt": "2027-01-01"})
+    db.tombstone_items("a1", "Email", ["e5"])
+    db.upsert_item("a2", "Email", "e6", path="p6", sha256="h", meta={})
+
+    rows = db.live_items_by_received_at("a1", "Email")
+
+    assert not isinstance(rows, list)
+    assert [item.item_id for item in rows] == ["e4", "e3", "e1", "e2"]
+
+
+def test_tombstones_older_than_can_be_limited_to_one_account_and_type(
+    db: StateDB, clock: FakeClock
+):
+    db.upsert_item("a1", "Email", "e1", path="p1", sha256="h", meta={})
+    db.upsert_item("a2", "Email", "e2", path="p2", sha256="h", meta={})
+    db.upsert_item("a1", "ContactCard", "c1", path="p3", sha256="h", meta={})
+    for account, data_type, item_id in (
+        ("a1", "Email", "e1"),
+        ("a2", "Email", "e2"),
+        ("a1", "ContactCard", "c1"),
+    ):
+        db.tombstone_items(account, data_type, [item_id])
+    clock.advance(days=31)
+
+    found = db.tombstones_older_than(30, account_id="a1", data_type="Email")
+
+    assert [i.item_id for i in found] == ["e1"]
+
+
+def test_in_memory_database_touches_nothing_on_disk(tmp_path: Path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    before = stat.S_IMODE(tmp_path.stat().st_mode)
+
+    with StateDB(Path(":memory:")) as state:
+        state.set_sync_state("a1", "Email", "s1")
+
+    assert list(tmp_path.iterdir()) == []
+    assert stat.S_IMODE(tmp_path.stat().st_mode) == before

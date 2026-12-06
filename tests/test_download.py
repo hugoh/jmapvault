@@ -8,7 +8,7 @@ import zstandard
 from jmap.core.ids import Id
 
 from jmapvault.config import RetriesConfig
-from jmapvault.retry import BlobTooLargeError, download_blob, download_blob_to
+from jmapvault.retry import BlobTooLargeError, download_blob_to
 from jmapvault.session import connect
 from tests.fake_jmap import DOWNLOAD_RE
 
@@ -71,23 +71,6 @@ async def test_streams_chunks_to_a_file_with_correct_sha256(client, tmp_path):
     assert blob.compressed is False
     assert consumed == [len(c) for c in CHUNKS]
     assert blob.path.parent == tmp_path
-
-
-async def test_sha256_matches_the_buffered_download(client, server, tmp_path):
-    email = server.add_email("A1", BODY)
-
-    buffered = await download_blob(
-        client,
-        FAST,
-        email.blob_id,
-        name="m.eml",
-        content_type="message/rfc822",
-        account_id=Id("A1"),
-    )
-    blob = await fetch(client, tmp_path, email.blob_id)
-
-    assert blob.sha256 == hashlib.sha256(buffered).hexdigest()
-    assert blob.path.read_bytes() == buffered
 
 
 async def test_zstd_stream_decompresses_to_the_original(client, tmp_path):

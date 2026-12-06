@@ -1,6 +1,7 @@
 import json
+import os
 import sqlite3
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -9,8 +10,10 @@ from types import TracebackType
 from typing import Any, Self
 
 from jmapvault.meta import META_DIR
+from jmapvault.store import ensure_private_dir
 
 STATE_DB_NAME = "state.db"
+IN_MEMORY = ":memory:"
 
 Clock = Callable[[], datetime]
 Migration = Callable[[sqlite3.Connection], None]
@@ -169,7 +172,10 @@ class StateDB:
             )
             self._connection.row_factory = sqlite3.Row
             return
-        path.parent.mkdir(parents=True, exist_ok=True)
+        if str(path) != IN_MEMORY:
+            ensure_private_dir(path.parent)
+            os.close(os.open(path, os.O_CREAT | os.O_RDWR, 0o600))
+            path.chmod(0o600)
         self._connection = sqlite3.connect(path, isolation_level=None)
         self._connection.row_factory = sqlite3.Row
         try:
@@ -280,17 +286,12 @@ class StateDB:
         ).fetchone()
         return _item_from_row(row) if row else None
 
-    def find_item_by_sha256(self, sha256: str) -> Item | None:
+    def is_path_shared(self, account_id: str, data_type: str, item_id: str, path: str) -> bool:
+        """Whether another item, live or tombstoned, still points at ``path``."""
         row = self._connection.execute(
-            "SELECT * FROM items WHERE sha256 = ? "
-            "ORDER BY deleted_at IS NOT NULL, first_seen LIMIT 1",
-            (sha256,),
-        ).fetchone()
-        return _item_from_row(row) if row else None
-
-    def has_live_item_with_path(self, path: str) -> bool:
-        row = self._connection.execute(
-            "SELECT 1 FROM items WHERE path = ? AND deleted_at IS NULL LIMIT 1", (path,)
+            "SELECT 1 FROM items WHERE path = ? "
+            "AND NOT (account_id = ? AND data_type = ? AND item_id = ?) LIMIT 1",
+            (path, account_id, data_type, item_id),
         ).fetchone()
         return row is not None
 
@@ -310,6 +311,15 @@ class StateDB:
         ).fetchall()
         return [_item_from_row(row) for row in rows]
 
+    def live_items_by_received_at(self, account_id: str, data_type: str) -> Iterator[Item]:
+        """Live items oldest first (no ``receivedAt`` first), read lazily from the cursor."""
+        rows = self._connection.execute(
+            "SELECT * FROM items WHERE account_id = ? AND data_type = ? AND deleted_at IS NULL "
+            "ORDER BY COALESCE(json_extract(meta, '$.receivedAt'), ''), item_id",
+            (account_id, data_type),
+        )
+        return (_item_from_row(row) for row in rows)
+
     def tombstone_items(self, account_id: str, data_type: str, item_ids: list[str]) -> int:
         now = self._now()
         tombstoned = 0
@@ -322,12 +332,15 @@ class StateDB:
             tombstoned += cursor.rowcount
         return tombstoned
 
-    def tombstones_older_than(self, days: int) -> list[Item]:
+    def tombstones_older_than(
+        self, days: int, *, account_id: str | None = None, data_type: str | None = None
+    ) -> list[Item]:
         cutoff = format_timestamp(self._clock() - timedelta(days=days))
         rows = self._connection.execute(
-            "SELECT * FROM items WHERE deleted_at IS NOT NULL AND deleted_at <= ? "
-            "ORDER BY deleted_at",
-            (cutoff,),
+            "SELECT * FROM items WHERE deleted_at IS NOT NULL AND deleted_at <= :cutoff "
+            "AND (:account IS NULL OR account_id = :account) "
+            "AND (:type IS NULL OR data_type = :type) ORDER BY deleted_at",
+            {"cutoff": cutoff, "account": account_id, "type": data_type},
         ).fetchall()
         return [_item_from_row(row) for row in rows]
 

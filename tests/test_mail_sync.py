@@ -304,3 +304,46 @@ async def test_failed_download_leaves_no_temp_files_and_zstd_streams(server, des
     assert not list(destination.rglob(".*.tmp"))
     assert len(object_files(destination)) == 1
     assert object_files(destination)[0].name.endswith(".eml.zst")
+
+
+async def test_leftover_download_temp_files_are_removed_at_the_start_of_a_run(server, destination):
+    server.add_email("A1", RAW_1)
+    profile = make_profile(destination)
+    await backup(profile)
+    stale = destination / "^a1" / "mail" / ".dl-crashed.tmp"
+    stale.write_bytes(b"partial")
+
+    await backup(profile)
+
+    assert not stale.exists()
+    assert len(object_files(destination)) == 1
+
+
+async def test_dry_run_keeps_leftover_download_temp_files(server, destination):
+    server.add_email("A1", RAW_1)
+    profile = make_profile(destination)
+    await backup(profile)
+    stale = destination / "^a1" / "mail" / ".dl-crashed.tmp"
+    stale.write_bytes(b"partial")
+
+    await backup(profile, dry_run=True)
+
+    assert stale.exists()
+
+
+async def test_unexpected_crash_still_closes_the_run_record(server, destination, monkeypatch):
+    server.add_email("A1", RAW_1)
+
+    async def explode(*args, **kwargs):
+        raise OSError("disk on fire")
+
+    monkeypatch.setattr("jmapvault.engine._execute", explode)
+
+    with pytest.raises(OSError, match="disk on fire"):
+        await backup(make_profile(destination))
+
+    with StateDB(state_db_path(destination)) as db:
+        run = db.recent_runs(1)[0]
+    assert run.finished_at is not None
+    assert run.exit_code == 2
+    assert "disk on fire" in run.errors[0]["message"]
