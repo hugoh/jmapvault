@@ -314,7 +314,8 @@ class MailSyncer:
         except* AuthenticationFailed as failures:
             raise failures.exceptions[0] from None
         finally:
-            self._commit(ctx, downloaded)
+            with anyio.CancelScope(shield=True):
+                await self._commit(ctx, downloaded)
 
     async def _feed(
         self,
@@ -354,14 +355,15 @@ class MailSyncer:
             async for email in receiver:
                 await self._download(ctx, email, sink, outcome)
                 if len(sink) >= COMMIT_EVERY:
-                    self._commit(ctx, sink)
+                    await self._commit(ctx, sink)
 
     @staticmethod
-    def _commit(ctx: SyncContext, sink: list[_Downloaded]) -> None:
+    async def _commit(ctx: SyncContext, sink: list[_Downloaded]) -> None:
         if not sink:
             return
         results = sink[:]
         sink.clear()
+        await to_thread.run_sync(ctx.store.sync_files, [result.path for result in results])
         with ctx.state.transaction():
             for result in results:
                 MailSyncer._upsert(ctx, result)
@@ -387,6 +389,7 @@ class MailSyncer:
                     account_id=ctx.account_id,
                     directory=ctx.store.temp_dir(ctx.account_id, "mail"),
                     compress=compress,
+                    sync=False,
                 )
                 size = blob.size
                 try:
@@ -397,6 +400,7 @@ class MailSyncer:
                             blob.path,
                             blob.sha256,
                             compressed=blob.compressed,
+                            durable=False,
                         )
                     )
                 except BaseException:

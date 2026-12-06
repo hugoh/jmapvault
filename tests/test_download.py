@@ -236,3 +236,12 @@ async def test_stalled_stream_is_abandoned_and_retried(client, tmp_path, monkeyp
     assert len(attempts) == 2
     assert blob.path.read_bytes() == BODY
     assert leftovers(tmp_path) == [blob.path.name]
+
+
+async def test_sync_false_skips_the_file_fsync(client, tmp_path, monkeypatch):
+    respx.get(url__regex=DOWNLOAD_RE).mock(return_value=streamed(CHUNKS))
+    monkeypatch.setattr("jmapvault.retry.os.fsync", lambda fd: pytest.fail("fsync called"))
+
+    blob = await fetch(client, tmp_path, sync=False)
+
+    assert blob.path.read_bytes() == BODY

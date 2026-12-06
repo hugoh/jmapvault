@@ -517,13 +517,15 @@ Exit codes: `0` success, `1` completed with item errors, `2` fatal
   with `download_url`, into a temp file named `.dl-*.tmp` next to its final
   location (same filesystem). The sha256 of the uncompressed bytes is
   computed incrementally and, with `compress = "zstd"`, zstd compresses on
-  the fly. The file is fsynced, then `Store.put_blob_file` renames it into
-  the content-addressed path (and fsyncs the directory) or deletes it if the
-  object already exists. Memory per download is a few chunks, whatever the
+  the fly. `Store.put_blob_file` renames it into the content-addressed path
+  or deletes it if the object already exists. Mail defers durability: before
+  each `state.db` commit, `Store.sync_files` fsyncs the batch's files and each
+  touched directory once (in a thread), so no item is recorded before its file
+  is durable. Memory per download is a few chunks, whatever the
   message size. A stream over 2 GiB is aborted as a per-item error, never
   retried. Temp files left by a crash are reported by `verify` as stale
-  temp files. Sieve scripts use the same path and replace their file
-  atomically.
+  temp files. Sieve scripts use the same path, fsync each file
+  (off the event loop) and replace their file atomically.
 - Exhausted retries become a per-item or per-type error, never a crash.
 - Errors are also logged at WARNING with `account`, `data_type`, `item_id`.
 - Per-item failures (bad blob, malformed object, a failed `/get` batch) are
