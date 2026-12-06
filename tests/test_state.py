@@ -256,3 +256,37 @@ def test_read_only_v1_database_reports_no_pending(tmp_path: Path):
     with StateDB(path, read_only=True) as state:
         assert state.pending_ids("a1", "Email") == []
         assert state.pending_counts() == {}
+
+
+def test_live_items_by_received_at_streams_in_order_and_skips_tombstones(db: StateDB):
+    db.upsert_item("a1", "Email", "e2", path="p2", sha256="h", meta={"receivedAt": "2026-01-02"})
+    db.upsert_item("a1", "Email", "e1", path="p1", sha256="h", meta={"receivedAt": "2026-01-02"})
+    db.upsert_item("a1", "Email", "e3", path="p3", sha256="h", meta={"receivedAt": "2026-01-01"})
+    db.upsert_item("a1", "Email", "e4", path="p4", sha256="h", meta={})
+    db.upsert_item("a1", "Email", "e5", path="p5", sha256="h", meta={"receivedAt": "2027-01-01"})
+    db.tombstone_items("a1", "Email", ["e5"])
+    db.upsert_item("a2", "Email", "e6", path="p6", sha256="h", meta={})
+
+    rows = db.live_items_by_received_at("a1", "Email")
+
+    assert not isinstance(rows, list)
+    assert [item.item_id for item in rows] == ["e4", "e3", "e1", "e2"]
+
+
+def test_tombstones_older_than_can_be_limited_to_one_account_and_type(
+    db: StateDB, clock: FakeClock
+):
+    db.upsert_item("a1", "Email", "e1", path="p1", sha256="h", meta={})
+    db.upsert_item("a2", "Email", "e2", path="p2", sha256="h", meta={})
+    db.upsert_item("a1", "ContactCard", "c1", path="p3", sha256="h", meta={})
+    for account, data_type, item_id in (
+        ("a1", "Email", "e1"),
+        ("a2", "Email", "e2"),
+        ("a1", "ContactCard", "c1"),
+    ):
+        db.tombstone_items(account, data_type, [item_id])
+    clock.advance(days=31)
+
+    found = db.tombstones_older_than(30, account_id="a1", data_type="Email")
+
+    assert [i.item_id for i in found] == ["e1"]

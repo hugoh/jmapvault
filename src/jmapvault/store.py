@@ -2,9 +2,10 @@ import json
 import os
 import re
 import tempfile
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
 from jmapvault.errors import JmapvaultError
 
@@ -77,12 +78,13 @@ def _fsync_directory(directory: Path) -> None:
         os.close(fd)
 
 
-def atomic_write_bytes(path: Path, data: bytes, *, mode: int | None = None) -> None:
+@contextmanager
+def _atomic_file(path: Path, *, mode: int | None = None) -> Iterator[BinaryIO]:
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
         with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
+            yield handle
             handle.flush()
             os.fsync(handle.fileno())
         if mode is not None:
@@ -92,6 +94,11 @@ def atomic_write_bytes(path: Path, data: bytes, *, mode: int | None = None) -> N
         Path(temp_name).unlink(missing_ok=True)
         raise
     _fsync_directory(path.parent)
+
+
+def atomic_write_bytes(path: Path, data: bytes, *, mode: int | None = None) -> None:
+    with _atomic_file(path, mode=mode) as handle:
+        handle.write(data)
 
 
 def ensure_private_dir(directory: Path) -> None:
@@ -119,8 +126,9 @@ def write_bytes_if_changed(path: Path, data: bytes) -> bool:
 
 
 def atomic_write_jsonl(path: Path, rows: Iterable[Any]) -> None:
-    lines = [json.dumps(row, sort_keys=True, ensure_ascii=False) + "\n" for row in rows]
-    atomic_write_bytes(path, "".join(lines).encode())
+    with _atomic_file(path) as handle:
+        for row in rows:
+            handle.write((json.dumps(row, sort_keys=True, ensure_ascii=False) + "\n").encode())
 
 
 class Store:

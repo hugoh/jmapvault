@@ -1,7 +1,7 @@
 import json
 import os
 import sqlite3
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -317,6 +317,15 @@ class StateDB:
         ).fetchall()
         return [_item_from_row(row) for row in rows]
 
+    def live_items_by_received_at(self, account_id: str, data_type: str) -> Iterator[Item]:
+        """Live items oldest first (no ``receivedAt`` first), read lazily from the cursor."""
+        rows = self._connection.execute(
+            "SELECT * FROM items WHERE account_id = ? AND data_type = ? AND deleted_at IS NULL "
+            "ORDER BY COALESCE(json_extract(meta, '$.receivedAt'), ''), item_id",
+            (account_id, data_type),
+        )
+        return (_item_from_row(row) for row in rows)
+
     def tombstone_items(self, account_id: str, data_type: str, item_ids: list[str]) -> int:
         now = self._now()
         tombstoned = 0
@@ -329,12 +338,15 @@ class StateDB:
             tombstoned += cursor.rowcount
         return tombstoned
 
-    def tombstones_older_than(self, days: int) -> list[Item]:
+    def tombstones_older_than(
+        self, days: int, *, account_id: str | None = None, data_type: str | None = None
+    ) -> list[Item]:
         cutoff = format_timestamp(self._clock() - timedelta(days=days))
         rows = self._connection.execute(
-            "SELECT * FROM items WHERE deleted_at IS NOT NULL AND deleted_at <= ? "
-            "ORDER BY deleted_at",
-            (cutoff,),
+            "SELECT * FROM items WHERE deleted_at IS NOT NULL AND deleted_at <= :cutoff "
+            "AND (:account IS NULL OR account_id = :account) "
+            "AND (:type IS NULL OR data_type = :type) ORDER BY deleted_at",
+            {"cutoff": cutoff, "account": account_id, "type": data_type},
         ).fetchall()
         return [_item_from_row(row) for row in rows]
 

@@ -11,9 +11,9 @@ from jmapvault.changes import ChangeSet, ResyncRequired, collect_changes
 from jmapvault.engine import Plan, SyncContext, describe_error
 from jmapvault.errors import AuthenticationFailed, reraise_if_authentication_failure
 from jmapvault.retry import download_blob_to
-from jmapvault.state import Item
 from jmapvault.store import atomic_write_json, atomic_write_jsonl
 from jmapvault.syncers.consistency import ItemOutcome, list_everything, settle_pending
+from jmapvault.syncers.retire import expired_tombstones
 
 EMAIL_STATE = "Email"
 MAILBOX_STATE = "Mailbox"
@@ -96,7 +96,7 @@ class MailSyncer:
 
     def _finish_plan(self, ctx: SyncContext, plan: MailPlan) -> MailPlan:
         if ctx.profile.allow_delete:
-            plan.purgeable = len(self._expired_tombstones(ctx))
+            plan.purgeable = len(expired_tombstones(ctx, EMAIL_STATE))
         plan.count = len(plan.missing_ids)
         parts = [f"{len(plan.missing_ids)} new"]
         if not plan.listing:
@@ -199,15 +199,8 @@ class MailSyncer:
         if ctx.profile.allow_delete:
             self._purge_expired(ctx)
 
-    def _expired_tombstones(self, ctx: SyncContext) -> list[Item]:
-        return [
-            item
-            for item in ctx.state.tombstones_older_than(ctx.profile.delete_grace_days)
-            if item.account_id == ctx.account_id and item.data_type == EMAIL_STATE
-        ]
-
     def _purge_expired(self, ctx: SyncContext) -> None:
-        for item in self._expired_tombstones(ctx):
+        for item in expired_tombstones(ctx, EMAIL_STATE):
             with ctx.state.transaction():
                 if not ctx.state.is_path_shared(
                     item.account_id, item.data_type, item.item_id, item.path
@@ -360,11 +353,10 @@ class MailSyncer:
         )
 
     def _write_index(self, ctx: SyncContext) -> None:
-        rows = [
+        rows = (
             {"id": item.item_id, "sha256": item.sha256, "path": item.path, **item.meta}
-            for item in ctx.state.live_items(ctx.account_id, EMAIL_STATE)
-        ]
-        rows.sort(key=lambda row: (row.get("receivedAt") or "", row["id"]))
+            for item in ctx.state.live_items_by_received_at(ctx.account_id, EMAIL_STATE)
+        )
         path = ctx.store.mail_index_path(ctx.account_id)
         atomic_write_jsonl(ctx.store.absolute(path), rows)
 

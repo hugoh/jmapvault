@@ -24,11 +24,9 @@ def live_items_among(ctx: SyncContext, data_type: str, item_ids: list[str]) -> l
 
 
 def expired_tombstones(ctx: SyncContext, data_type: str) -> list[Item]:
-    return [
-        item
-        for item in ctx.state.tombstones_older_than(ctx.profile.delete_grace_days)
-        if item.account_id == ctx.account_id and item.data_type == data_type
-    ]
+    return ctx.state.tombstones_older_than(
+        ctx.profile.delete_grace_days, account_id=ctx.account_id, data_type=data_type
+    )
 
 
 def purge_expired(ctx: SyncContext, data_type: str) -> None:
