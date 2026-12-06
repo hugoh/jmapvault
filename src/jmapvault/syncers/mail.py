@@ -209,7 +209,9 @@ class MailSyncer:
     def _purge_expired(self, ctx: SyncContext) -> None:
         for item in self._expired_tombstones(ctx):
             with ctx.state.transaction():
-                if not ctx.state.has_live_item_with_path(item.path):
+                if not ctx.state.is_path_shared(
+                    item.account_id, item.data_type, item.item_id, item.path
+                ):
                     ctx.store.delete_file(item.path)
                 ctx.state.purge_item(item.account_id, item.data_type, item.item_id)
 

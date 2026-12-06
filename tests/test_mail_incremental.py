@@ -336,3 +336,25 @@ async def test_failed_meta_refresh_is_pending_and_retried(server, destination):
     server.api_failures = {}
     await backup(profile)
     assert item(destination, "e1").meta["keywords"] == {"$seen": True}
+
+
+async def test_purging_an_expired_tombstone_keeps_a_file_a_tombstone_in_grace_still_uses(
+    server, destination
+):
+    server.add_email("A1", RAW_1, mailboxes=["inbox"])
+    server.add_email("A1", RAW_1, mailboxes=["archive"])
+    keep = make_profile(destination)
+    await backup(keep)
+    server.destroy_email("A1", "e1")
+    server.destroy_email("A1", "e2")
+    await backup(keep)
+    with StateDB(state_db_path(destination)) as db:
+        db._connection.execute(
+            "UPDATE items SET deleted_at = '2000-01-01T00:00:00Z' WHERE item_id = 'e1'"
+        )
+
+    await backup(make_profile(destination, allow_delete=True, delete_grace_days=30))
+
+    assert item(destination, "e1") is None
+    assert item(destination, "e2") is not None
+    assert len(object_files(destination)) == 1

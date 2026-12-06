@@ -192,15 +192,15 @@ def test_read_only_open_reads_without_writing(tmp_path: Path):
     assert sorted(p.name for p in path.parent.iterdir()) == before
 
 
-def test_has_live_item_with_path_ignores_tombstones(tmp_path: Path):
+def test_path_is_shared_while_any_other_item_keeps_it_even_a_tombstone(tmp_path: Path):
     with StateDB(tmp_path / "state.db") as db:
         db.upsert_item("a1", "Email", "e1", path="a1/mail/x.eml", sha256="x", meta={})
+        assert not db.is_path_shared("a1", "Email", "e1", "a1/mail/x.eml")
         db.upsert_item("a1", "Email", "e2", path="a1/mail/x.eml", sha256="x", meta={})
-        assert db.has_live_item_with_path("a1/mail/x.eml")
-        db.tombstone_items("a1", "Email", ["e1"])
-        assert db.has_live_item_with_path("a1/mail/x.eml")
         db.tombstone_items("a1", "Email", ["e2"])
-        assert not db.has_live_item_with_path("a1/mail/x.eml")
+        assert db.is_path_shared("a1", "Email", "e1", "a1/mail/x.eml")
+        db.purge_item("a1", "Email", "e2")
+        assert not db.is_path_shared("a1", "Email", "e1", "a1/mail/x.eml")
 
 
 def test_read_only_sees_committed_data_still_in_the_wal(tmp_path):

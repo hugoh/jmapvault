@@ -292,9 +292,12 @@ class StateDB:
         ).fetchone()
         return _item_from_row(row) if row else None
 
-    def has_live_item_with_path(self, path: str) -> bool:
+    def is_path_shared(self, account_id: str, data_type: str, item_id: str, path: str) -> bool:
+        """Whether another item, live or tombstoned, still points at ``path``."""
         row = self._connection.execute(
-            "SELECT 1 FROM items WHERE path = ? AND deleted_at IS NULL LIMIT 1", (path,)
+            "SELECT 1 FROM items WHERE path = ? "
+            "AND NOT (account_id = ? AND data_type = ? AND item_id = ?) LIMIT 1",
+            (path, account_id, data_type, item_id),
         ).fetchone()
         return row is not None
 
