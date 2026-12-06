@@ -2,10 +2,12 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import timedelta
 from enum import StrEnum
 from types import TracebackType
 from typing import Self
 
+import humanize
 from rich.console import Console
 from rich.progress import (
     BarColumn,
@@ -37,7 +39,7 @@ class ProgressMode(StrEnum):
 class QuietReporter:
     """Reports nothing but log lines, which go through logging."""
 
-    def start(self, data_type: str, total: int | None) -> None:
+    def start(self, data_type: str, total: int | None, total_bytes: int | None = None) -> None:
         pass
 
     def advance(self, data_type: str, n: int = 1, bytes: int = 0) -> None:
@@ -91,7 +93,7 @@ class RichReporter(QuietReporter):
     ) -> None:
         self._progress.stop()
 
-    def start(self, data_type: str, total: int | None) -> None:
+    def start(self, data_type: str, total: int | None, total_bytes: int | None = None) -> None:
         self._tasks[data_type] = self._progress.add_task(data_type, total=total, bytes=0)
 
     def advance(self, data_type: str, n: int = 1, bytes: int = 0) -> None:
@@ -108,6 +110,7 @@ class RichReporter(QuietReporter):
 @dataclass
 class _Tracked:
     total: int | None
+    total_bytes: int | None
     started: float
     last_logged: float
     last_bucket: int = 0
@@ -123,9 +126,11 @@ class LogReporter(QuietReporter):
     clock: Callable[[], float] = time.monotonic
     _tracked: dict[str, _Tracked] = field(default_factory=dict, init=False)
 
-    def start(self, data_type: str, total: int | None) -> None:
+    def start(self, data_type: str, total: int | None, total_bytes: int | None = None) -> None:
         now = self.clock()
-        self._tracked[data_type] = _Tracked(total=total, started=now, last_logged=now)
+        self._tracked[data_type] = _Tracked(
+            total=total, total_bytes=total_bytes, started=now, last_logged=now
+        )
 
     def advance(self, data_type: str, n: int = 1, bytes: int = 0) -> None:
         tracked = self._tracked[data_type]
@@ -157,11 +162,28 @@ class LogReporter(QuietReporter):
             )
         else:
             progress = f"{tracked.done} items"
-        line = f"{data_type}: {progress}, {human_bytes(tracked.bytes)}, {elapsed:.0f}s elapsed"
-        if tracked.total and tracked.done:
-            remaining = elapsed * (tracked.total - tracked.done) / tracked.done
-            line += f", ~{remaining:.0f}s left"
+        size = human_bytes(tracked.bytes)
+        line = f"{data_type}: {progress}, {size}, {_duration(elapsed)} elapsed"
+        remaining = LogReporter._remaining_seconds(tracked, elapsed)
+        if remaining is not None:
+            line += f", ~{_duration(remaining)} left"
         logger.info(line)
+
+    @staticmethod
+    def _remaining_seconds(tracked: _Tracked, elapsed: float) -> float | None:
+        if tracked.total_bytes:
+            if not tracked.bytes:
+                return None
+            return elapsed * max(tracked.total_bytes - tracked.bytes, 0) / tracked.bytes
+        if tracked.total and tracked.done:
+            return elapsed * (tracked.total - tracked.done) / tracked.done
+        return None
+
+
+def _duration(seconds: float) -> str:
+    return humanize.precisedelta(
+        timedelta(seconds=round(seconds)), minimum_unit="seconds", format="%d"
+    )
 
 
 def choose_reporter(mode: ProgressMode, console: Console) -> QuietReporter:

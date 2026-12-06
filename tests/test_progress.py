@@ -67,6 +67,37 @@ def test_log_reporter_without_total_logs_by_time_only(lines):
     assert "10 items" in lines()[-1]
 
 
+def test_log_reporter_shows_elapsed_and_remaining_as_readable_durations(lines):
+    clock = Clock()
+    reporter = LogReporter(interval=30, clock=clock)
+    reporter.start("mail", 100)
+    clock.now = 667
+    reporter.advance("mail", 5)
+
+    assert "11 minutes and 7 seconds elapsed" in lines()[-1]
+    assert "~3 hours, 31 minutes and 13 seconds left" in lines()[-1]
+
+
+def test_log_reporter_estimates_remaining_time_from_bytes_when_the_total_is_known(lines):
+    clock = Clock()
+    reporter = LogReporter(interval=30, clock=clock)
+    reporter.start("mail", 100, total_bytes=1000)
+    clock.now = 100
+    reporter.advance("mail", 5, bytes=500)
+
+    assert "~1 minute and 40 seconds left" in lines()[-1]
+
+
+def test_log_reporter_has_no_estimate_before_any_bytes_arrive(lines):
+    clock = Clock()
+    reporter = LogReporter(interval=30, clock=clock)
+    reporter.start("mail", 100, total_bytes=1000)
+    clock.now = 31
+    reporter.advance("mail", 5)
+
+    assert "left" not in lines()[-1]
+
+
 def test_log_reporter_log_goes_through_logging(lines):
     LogReporter().log("A1 mail: 2 new")
 

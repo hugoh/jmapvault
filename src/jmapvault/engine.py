@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 
 
 class Reporter(Protocol):
-    def start(self, data_type: str, total: int | None) -> None: ...
+    def start(self, data_type: str, total: int | None, total_bytes: int | None = None) -> None: ...
 
     def advance(self, data_type: str, n: int = 1, bytes: int = 0) -> None: ...
 
@@ -33,7 +33,7 @@ class Reporter(Protocol):
 
 
 class NullReporter:
-    def start(self, data_type: str, total: int | None) -> None:
+    def start(self, data_type: str, total: int | None, total_bytes: int | None = None) -> None:
         pass
 
     def advance(self, data_type: str, n: int = 1, bytes: int = 0) -> None:
@@ -56,8 +56,8 @@ class _AccountReporter:
     def _key(self, data_type: str) -> str:
         return stats_key(self._account_id, data_type)
 
-    def start(self, data_type: str, total: int | None) -> None:
-        self._inner.start(self._key(data_type), total)
+    def start(self, data_type: str, total: int | None, total_bytes: int | None = None) -> None:
+        self._inner.start(self._key(data_type), total, total_bytes)
 
     def advance(self, data_type: str, n: int = 1, bytes: int = 0) -> None:
         self._inner.advance(self._key(data_type), n, bytes)
