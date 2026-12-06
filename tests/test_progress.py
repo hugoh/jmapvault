@@ -67,6 +67,17 @@ def test_log_reporter_without_total_logs_by_time_only(lines):
     assert "10 items" in lines()[-1]
 
 
+def test_log_reporter_shows_elapsed_and_remaining_as_readable_durations(lines):
+    clock = Clock()
+    reporter = LogReporter(interval=30, clock=clock)
+    reporter.start("mail", 100)
+    clock.now = 667
+    reporter.advance("mail", 5)
+
+    assert "11 minutes and 7 seconds elapsed" in lines()[-1]
+    assert "~3 hours, 31 minutes and 13 seconds left" in lines()[-1]
+
+
 def test_log_reporter_log_goes_through_logging(lines):
     LogReporter().log("A1 mail: 2 new")
 

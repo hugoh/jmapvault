@@ -20,6 +20,7 @@ classifiers = [
 dependencies = [
   "anyio",
   "httpx",
+  "humanize>=4.17.0",
   "icalendar>=7.3.2",
   "jmaplib~=3.1",
   "keyring",

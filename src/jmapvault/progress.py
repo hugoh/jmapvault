@@ -2,10 +2,12 @@ import logging
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import timedelta
 from enum import StrEnum
 from types import TracebackType
 from typing import Self
 
+import humanize
 from rich.console import Console
 from rich.progress import (
     BarColumn,
@@ -157,11 +159,18 @@ class LogReporter(QuietReporter):
             )
         else:
             progress = f"{tracked.done} items"
-        line = f"{data_type}: {progress}, {human_bytes(tracked.bytes)}, {elapsed:.0f}s elapsed"
+        size = human_bytes(tracked.bytes)
+        line = f"{data_type}: {progress}, {size}, {_duration(elapsed)} elapsed"
         if tracked.total and tracked.done:
             remaining = elapsed * (tracked.total - tracked.done) / tracked.done
-            line += f", ~{remaining:.0f}s left"
+            line += f", ~{_duration(remaining)} left"
         logger.info(line)
+
+
+def _duration(seconds: float) -> str:
+    return humanize.precisedelta(
+        timedelta(seconds=round(seconds)), minimum_unit="seconds", format="%d"
+    )
 
 
 def choose_reporter(mode: ProgressMode, console: Console) -> QuietReporter:
