@@ -403,7 +403,9 @@ only the JSON (a stale export is removed) and the back-fill rule above
 retries it on the next run.
 
 Mailboxes, address books and calendars (containers) are synced before their
-items. Email blobs are downloaded concurrently, bounded by `concurrency`.
+items. Email blobs are downloaded by a pool of `concurrency` workers fed by a
+prefetching `Email/get` pager, so a slow blob never holds back later pages;
+results are committed to `state.db` every 100 downloads.
 
 This mirrors IMAP CONDSTORE/QRESYNC and mbsync's journal, but JMAP's
 `/changes` does the hard part server-side.
@@ -508,7 +510,8 @@ Exit codes: `0` success, `1` completed with item errors, `2` fatal
 - Blob downloads are not retried by `jmaplib`, so `stamina` wraps them with
   the same settings (transport errors, 429, 5xx; `Retry-After` is not
   available on that path). A retry restarts the download from scratch and
-  discards the partial temp file.
+  discards the partial temp file. Each attempt also has a stall deadline (60 s plus
+  size at 32 KiB/s, extended per chunk) so a trickling stream is abandoned and retried.
 - Blob downloads stream to disk (`retry.download_blob_to`): the response is
   read chunk by chunk through `client.http` (same auth) from the URL built
   with `download_url`, into a temp file named `.dl-*.tmp` next to its final

@@ -5,6 +5,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+import anyio
 import httpx
 import stamina
 from jmap import JMAPError
@@ -25,6 +26,8 @@ ERROR_BODY_LIMIT = 512
 TEMP_PREFIX = ".dl-"
 TEMP_SUFFIX = ".tmp"
 SERVER_ERROR = 500
+STALL_GRACE_SECONDS = 60.0
+MIN_BYTES_PER_SECOND = 32 * 1024
 
 
 def remove_stale_downloads(destination: Path) -> None:
@@ -150,18 +153,23 @@ async def _copy_response(
     )
     if compressor is not None:
         sink = compressor
-    async with http.stream("GET", url) as response:
-        if response.is_error or response.is_redirect:
-            raise await _refusal(response)
-        declared = response.headers.get("content-length")
-        if declared is not None and declared.isdigit() and int(declared) > max_bytes:
-            raise BlobTooLargeError(f"blob is {declared} bytes, over the {max_bytes} byte cap")
-        async for chunk in response.aiter_bytes():
-            size += len(chunk)
-            if size > max_bytes:
-                raise BlobTooLargeError(f"blob exceeds the {max_bytes} byte cap")
-            digest.update(chunk)
-            sink.write(chunk)
+    started = anyio.current_time()
+    with anyio.CancelScope(deadline=started + STALL_GRACE_SECONDS) as watchdog:
+        async with http.stream("GET", url) as response:
+            if response.is_error or response.is_redirect:
+                raise await _refusal(response)
+            declared = response.headers.get("content-length")
+            if declared is not None and declared.isdigit() and int(declared) > max_bytes:
+                raise BlobTooLargeError(f"blob is {declared} bytes, over the {max_bytes} byte cap")
+            async for chunk in response.aiter_bytes():
+                size += len(chunk)
+                if size > max_bytes:
+                    raise BlobTooLargeError(f"blob exceeds the {max_bytes} byte cap")
+                digest.update(chunk)
+                sink.write(chunk)
+                watchdog.deadline = started + STALL_GRACE_SECONDS + size / MIN_BYTES_PER_SECOND
+    if watchdog.cancelled_caught:
+        raise TransportError("download stalled")
     if compressor is not None:
         compressor.close()
     return digest.hexdigest(), size
