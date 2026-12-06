@@ -370,3 +370,21 @@ async def test_unexpected_crash_still_closes_the_run_record(server, destination,
     assert run.finished_at is not None
     assert run.exit_code == 2
     assert "disk on fire" in run.errors[0]["message"]
+
+
+async def test_reporter_is_told_each_phase_of_a_run(server, destination):
+    server.add_email("A1", RAW_1)
+    reporter = RecordingReporter()
+
+    await backup(make_profile(destination), reporter=reporter)
+
+    messages = reporter.messages
+    assert (
+        messages[0].startswith("jmapvault ")
+        and "starting backup of alice@example.com" in (messages[0])
+    )
+    assert any("A1 mail: planning" in m for m in messages)
+    assert any("A1 mail: 1 new" in m for m in messages)
+    assert any("A1 mail: saved" in m and "mailboxes" in m for m in messages)
+    assert any("A1 mail: done" in m for m in messages)
+    assert messages[-1].startswith("backup finished")

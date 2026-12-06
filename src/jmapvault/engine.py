@@ -2,6 +2,7 @@ import logging
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Protocol
 
@@ -121,6 +122,13 @@ class Syncer(Protocol):
     async def apply(self, ctx: SyncContext, plan: Plan) -> None: ...
 
 
+def _app_version() -> str:
+    try:
+        return version("jmapvault")
+    except PackageNotFoundError:
+        return "unknown"
+
+
 def stats_key(account_id: str, data_type: str) -> str:
     return f"{account_id}/{data_type}"
 
@@ -192,6 +200,7 @@ async def _execute(
     syncers: Mapping[str, Syncer],
 ) -> RunReport:
     started_at = utc_now()
+    reporter.log(f"jmapvault {_app_version()}: starting backup of {profile.user}")
     session = client.session
     errors: list[ErrorEntry] = []
     plan_lines: list[str] = []
@@ -217,6 +226,7 @@ async def _execute(
     ]
     fatal = False
     several_accounts = len({account_id for _, account_id in planned}) > 1
+    reporter.log(f"connected: {len(planned)} data set(s) to back up")
     for syncer, account_id in planned:
         type_stats = TypeStats()
         stats[stats_key(account_id, syncer.data_type)] = type_stats
@@ -242,6 +252,7 @@ async def _execute(
     exit_code = ExitCode.PARTIAL if errors else ExitCode.OK
     if fatal:
         exit_code = ExitCode.FATAL
+    reporter.log(f"backup finished with {len(errors)} error(s)")
     return RunReport(
         started_at=started_at,
         finished_at=utc_now(),
@@ -255,13 +266,17 @@ async def _execute(
 
 async def _run_syncer(syncer: Syncer, ctx: SyncContext) -> None:
     began = time.monotonic()
+    label = f"{ctx.account_id} {ctx.data_type}"
     try:
+        ctx.reporter.log(f"{label}: planning")
         plan = await syncer.plan(ctx)
         if ctx.dry_run:
             ctx.stats.new = plan.count
             ctx.plan_lines.append(f"{ctx.account_id} {ctx.data_type}: {plan.summary}")
         else:
+            ctx.reporter.log(f"{label}: {plan.summary}")
             await syncer.apply(ctx, plan)
+            ctx.reporter.log(f"{label}: done in {time.monotonic() - began:.0f}s")
     except Exception as error:
         failure = authentication_failure(error)
         ctx.record_error(str(failure) if failure else describe_error(error))

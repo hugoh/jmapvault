@@ -294,6 +294,7 @@ class MailSyncer:
         ]
         path = ctx.store.container_index_path(ctx.account_id, "mail", "mailboxes")
         atomic_write_json(ctx.store.absolute(path), mailboxes)
+        ctx.reporter.log(f"{ctx.account_id} mail: saved {len(mailboxes)} mailboxes")
         return response.state
 
     async def _sync_missing(
