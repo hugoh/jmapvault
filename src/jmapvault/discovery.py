@@ -7,13 +7,14 @@ from pydantic import BaseModel
 from jmapvault.config import DataType
 
 JMAP = "urn:ietf:params:jmap:"
+MASKED_EMAIL = "https://www.fastmail.com/dev/maskedemail"
 
 SUPPORTED_TYPES: dict[DataType, tuple[str, ...]] = {
     "mail": (f"{JMAP}mail",),
     "contacts": (f"{JMAP}contacts",),
     "calendars": (f"{JMAP}calendars",),
     "sieve": (f"{JMAP}sieve",),
-    "settings": (f"{JMAP}submission", f"{JMAP}vacationresponse"),
+    "settings": (f"{JMAP}submission", f"{JMAP}vacationresponse", MASKED_EMAIL),
 }
 
 assert set(SUPPORTED_TYPES) == set(get_args(DataType))

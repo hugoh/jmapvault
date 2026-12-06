@@ -9,6 +9,7 @@ calendars capability, advertised for ``A1``) do the same for ``CalendarEvent`` a
 ``Calendar``.
 """
 
+import json
 import re
 from typing import Any
 
@@ -20,6 +21,7 @@ SIEVE = "urn:ietf:params:jmap:sieve"
 SUBMISSION = "urn:ietf:params:jmap:submission"
 VACATION = "urn:ietf:params:jmap:vacationresponse"
 QUOTA = "urn:ietf:params:jmap:quota"
+MASKED_EMAIL = "https://www.fastmail.com/dev/maskedemail"
 CALENDARS = "urn:ietf:params:jmap:calendars"
 PIM_CAPABILITIES = (CONTACTS, SIEVE, SUBMISSION, VACATION, QUOTA, CALENDARS)
 
@@ -41,6 +43,8 @@ class FakePimServer(FakeJMAPServer):
             "A1": {"id": "singleton", "isEnabled": False, "subject": None, "textBody": None}
         }
         self.quotas: dict[str, list[dict[str, Any]]] = {"A1": []}
+        self.masked_emails: dict[str, list[dict[str, Any]]] = {"A1": []}
+        self.using_seen: list[list[str]] = []
         self._pim_counter = 0
         self._handlers = {
             "AddressBook/get": self._address_book_get,
@@ -57,6 +61,7 @@ class FakePimServer(FakeJMAPServer):
             "Identity/get": self._identity_get,
             "VacationResponse/get": self._vacation_get,
             "Quota/get": self._quota_get,
+            "MaskedEmail/get": self._masked_email_get,
         }
 
     def _next(self) -> int:
@@ -286,3 +291,10 @@ class FakePimServer(FakeJMAPServer):
 
     def _quota_get(self, account: FakeAccount, arguments: dict[str, Any]) -> dict[str, Any]:
         return {"state": "qs1", "list": self.quotas[account.id], "notFound": []}
+
+    def _masked_email_get(self, account: FakeAccount, arguments: dict[str, Any]) -> dict[str, Any]:
+        return {"state": "ms1", "list": self.masked_emails[account.id], "notFound": []}
+
+    def _api_response(self, request: httpx.Request) -> httpx.Response:
+        self.using_seen.append(json.loads(request.content)["using"])
+        return super()._api_response(request)
