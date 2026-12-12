@@ -174,12 +174,25 @@ class FakeJMAPServer:
         account.emails.remove(self.email(account_id, email_id))
         account.record("Email", "destroyed", email_id)
 
-    def add_mailbox(self, account_id: str, mailbox_id: str, name: str) -> None:
+    def add_mailbox(
+        self,
+        account_id: str,
+        mailbox_id: str,
+        name: str,
+        *,
+        parent_id: str | None = None,
+        role: str | None = None,
+    ) -> None:
         account = self.accounts[account_id]
         account.mailboxes.append(
-            {"id": mailbox_id, "name": name, "parentId": None, "role": None, "sortOrder": 5}
+            {"id": mailbox_id, "name": name, "parentId": parent_id, "role": role, "sortOrder": 5}
         )
         account.record("Mailbox", "created", mailbox_id)
+
+    def rename_mailbox(self, account_id: str, mailbox_id: str, name: str) -> None:
+        account = self.accounts[account_id]
+        next(m for m in account.mailboxes if m["id"] == mailbox_id)["name"] = name
+        account.record("Mailbox", "updated", mailbox_id)
 
     def expire_changes_before(self, account_id: str, state: str) -> None:
         """Make ``*/changes`` fail with ``cannotCalculateChanges`` for older states."""
@@ -299,7 +312,14 @@ class FakeJMAPServer:
         return result
 
     def _mailbox_get(self, account: FakeAccount, arguments: dict[str, Any]) -> dict[str, Any]:
-        return {"state": account.mailbox_state, "list": account.mailboxes, "notFound": []}
+        listed = [
+            {
+                **mailbox,
+                "totalEmails": sum(1 for e in account.emails if e.mailbox_ids.get(mailbox["id"])),
+            }
+            for mailbox in account.mailboxes
+        ]
+        return {"state": account.mailbox_state, "list": listed, "notFound": []}
 
     def _email_get(self, account: FakeAccount, arguments: dict[str, Any]) -> dict[str, Any]:
         ids = arguments["ids"]

@@ -245,8 +245,10 @@ class StateDB:
         )
 
     def list_sync_states(self) -> list[SyncStateRow]:
+        """JMAP sync states; bookkeeping rows (data type starting with ``_``) are left out."""
         rows = self._connection.execute(
-            "SELECT * FROM sync_state ORDER BY account_id, data_type"
+            "SELECT * FROM sync_state WHERE data_type NOT LIKE '\\_%' ESCAPE '\\' "
+            "ORDER BY account_id, data_type"
         ).fetchall()
         return [SyncStateRow(**dict(row)) for row in rows]
 

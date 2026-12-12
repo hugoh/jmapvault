@@ -29,7 +29,7 @@ Command: `jmapvault` (short alias `jvault`). License: AGPL-3.0 (inherited from
 
 ```text
 cli (Typer)
- └── commands: init, discover, backup, status, verify, export
+ └── commands: init, discover, containers, backup, status, verify, export
       ├── config      pydantic-settings + TOML, credential resolution
       ├── session     jmaplib AsyncJMAPClient, capability discovery
       ├── engine      orchestrates per-type syncers, concurrency, errors
@@ -98,42 +98,10 @@ library swap touches one place.
 ## Configuration
 
 User config: `~/.config/jmapvault/config.toml` (XDG; platform dir on macOS).
-
-```toml
-[profiles.personal]
-server = "https://mail.example.com"     # or omit and use discovery from `user`
-user = "alice@example.com"
-auth = "basic"                            # basic | bearer | oauth2
-password_command = "op read op://Personal/jmap/app-password"
-# or: credential = "keyring"  (service "jmapvault", username = user)
-# with auth = "oauth2" (see `auth login`):
-# [profiles.personal.oauth]
-# client_id = "..."                       # optional with dynamic registration
-# issuer = "https://auth.example.com"     # optional; else discovered
-# scopes = []                             # default: server's choice
-# flow = "device"                         # device | browser
-destination = "/srv/backup/mail-alice"
-types = ["mail", "contacts", "calendars", "sieve", "settings"]
-accounts = "primary"                      # primary | all | ["accountId", ...]
-allow_delete = false
-delete_grace_days = 30
-concurrency = 8
-
-[profiles.personal.retries]
-max_attempts = 5                          # per request, first try included
-initial_backoff_seconds = 1.0
-max_wait_seconds = 60.0                   # longest single wait, incl. Retry-After
-
-[profiles.personal.mail]
-compress = "none"                         # none | zstd
-exports = []                              # must stay empty; see `export mail`
-
-[profiles.personal.contacts]
-exports = ["vcard"]
-
-[profiles.personal.calendars]
-exports = ["ics"]
-```
+Profiles are `[profiles.<name>]` tables validated by pydantic models in
+`jmapvault.config`, with unknown keys rejected. The keys are documented once,
+in [docs/configuration.md](docs/configuration.md), with a commented example in
+[examples/config.toml](examples/config.toml).
 
 Credential resolution order: `JMAPVAULT_PASSWORD` / `JMAPVAULT_TOKEN` env var →
 `password_command` → keyring. Secrets are never written to the backup
@@ -382,6 +350,46 @@ Per account, per data type:
    calendar events (small, mutable) refetch and rewrite every object, writing
    only files whose content changed.
 
+**Container exclusions.** Mail (`mail.exclude_mailboxes`, path patterns, and
+`mail.exclude_roles`, JMAP roles), contacts (`contacts.exclude_address_books`)
+and calendars (`calendars.exclude_calendars`) share one implementation:
+`container_filter.ContainerFilter` decides, `syncers.exclusions` applies it,
+and each syncer declares a `ContainerKind` (object and container types, the
+membership property, whether containers nest, how to read its rules from the
+profile). Roles have their own key so a folder name can never be mistaken for
+one.
+
+- Matching: mailboxes are hierarchical. Patterns are split on `/` and matched
+  segment by segment with `fnmatchcase` against the leading segments of the
+  path, so a pattern also matches every subfolder; a role matches the mailbox
+  or any ancestor. Address books and calendars are flat: a pattern matches
+  the whole name, or the exact id (names may repeat; mailbox ids are not
+  matched, since short server ids would collide with names).
+- An object is excluded only when all its containers are (the semantics of
+  JMAP's `inMailboxOtherThan` filter).
+
+When rules are configured, or were in force on the last run, `plan()` fetches
+`<Container>/get` (reused to write the container index file) and:
+
+- drops missing objects that are only in excluded containers, using one
+  `/get` of the membership property (mail adds `size`, for progress); the
+  fetch path filters again for objects moved since. Stored contacts and
+  events in excluded containers are not rewritten, and the export back-fill
+  skips them;
+- with `allow_delete = true`, tombstones live items whose stored membership
+  is all excluded, in the run's final transaction; the normal grace period
+  and purge then apply. With `allow_delete = false` they stay and are never
+  moved to `.trash/`;
+- compares the excluded container ids with those stored by the last run (the
+  `_<type>_exclusions` row of `sync_state`, a sorted JSON list; rows whose
+  data type starts with `_` are bookkeeping and hidden from `status`). If a
+  container excluded then is not now, `/changes` would never mention its
+  objects, so the run does a full listing instead. After an unsettled listing
+  the stored ids are not updated, so the next run lists again.
+
+Objects moved into or out of an excluded container arrive as `updated`
+through `/changes` and are handled by the rules above.
+
 **Listing consistency.** `/query` is paged by `position`, so if an earlier
 item is deleted between two page requests every later item shifts down and
 one is skipped: it would never be backed up (`/changes` from the captured
@@ -444,6 +452,8 @@ jmapvault auth set [--stdin]           # store the secret in the keyring
 jmapvault auth login                   # oauth2: authorize, store the token
 jmapvault auth logout                  # oauth2: delete the stored token
 jmapvault discover [--json]
+jmapvault containers [--type T ...] [--json]  # containers and whether backed up
+jmapvault mailboxes [--json]           # containers --type mail
 jmapvault backup [--only TYPES] [--dry-run] [--concurrency N]
                  [--progress auto|rich|log|none] [--all-profiles]
 jmapvault status

@@ -26,6 +26,8 @@ from jmapvault.config import (
     save_config,
     select_profile,
 )
+from jmapvault.container_report import EXCLUDABLE, container_report
+from jmapvault.container_view import render_container_report
 from jmapvault.credentials import KeyringTokenStore, build_auth, store_secret
 from jmapvault.discovery import discover_session
 from jmapvault.discovery_view import render_report
@@ -114,6 +116,55 @@ def discover(
         typer.echo(report.model_dump_json(indent=2))
     else:
         render_report(report, Console())
+
+
+class ContainerType(StrEnum):
+    mail = "mail"
+    contacts = "contacts"
+    calendars = "calendars"
+
+
+JsonOption = Annotated[bool, typer.Option("--json", help="Print the report as JSON.")]
+
+
+@app.command()
+def containers(
+    ctx: typer.Context,
+    types: Annotated[
+        list[ContainerType] | None,
+        typer.Option("--type", help="mail, contacts or calendars; repeatable (default: all)."),
+    ] = None,
+    as_json: JsonOption = False,
+) -> None:
+    """List mailboxes, address books and calendars, and whether they are backed up."""
+    _show_containers(_options(ctx), [t.value for t in types] if types else None, as_json)
+
+
+@app.command()
+def mailboxes(ctx: typer.Context, as_json: JsonOption = False) -> None:
+    """List mailboxes and whether they are backed up (containers --type mail)."""
+    _show_containers(_options(ctx), ["mail"], as_json)
+
+
+def _show_containers(options: Options, requested: list[str] | None, as_json: bool) -> None:
+    profile = _load_profile(options)
+    configured = [name for name in profile.types if name in EXCLUDABLE]
+    if requested is None:
+        data_types = configured
+    else:
+        missing = [name for name in requested if name not in configured]
+        if missing:
+            raise _fail(f"{', '.join(missing)} not in the profile's types")
+        data_types = list(dict.fromkeys(requested))
+
+    async def run(client: AsyncJMAPClient):
+        return await container_report(profile, client, data_types)
+
+    report = _connect_and_run(profile, run)
+    if as_json:
+        typer.echo(report.model_dump_json(indent=2))
+    else:
+        render_container_report(report, Console())
 
 
 @app.command()

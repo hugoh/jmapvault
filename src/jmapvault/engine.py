@@ -286,6 +286,12 @@ async def _run_syncer(syncer: Syncer, ctx: SyncContext) -> None:
         ctx.stats.duration = time.monotonic() - began
 
 
+def accounts_to_back_up(syncer: Syncer, profile: ProfileConfig, session: Session) -> list[Id]:
+    """The accounts a backup would run ``syncer`` for."""
+    known, _ = _resolve_accounts(profile, session)
+    return _accounts_for(syncer, profile, session, known)
+
+
 def _resolve_accounts(profile: ProfileConfig, session: Session) -> tuple[list[Id], list[Id]]:
     if profile.accounts == "primary":
         return [], []

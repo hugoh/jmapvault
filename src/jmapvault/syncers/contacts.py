@@ -1,6 +1,7 @@
 from typing import Any
 
 from jmapvault.engine import SyncContext
+from jmapvault.syncers.exclusions import ContainerKind
 from jmapvault.syncers.objects import ObjectSyncer
 from jmapvault.vcard import jscontact_to_vcard
 
@@ -21,6 +22,15 @@ class ContactsSyncer(ObjectSyncer):
     container_ids_key = "addressBookIds"
     container_index_name = "addressbooks"
     export_suffix = ".vcf"
+    kind = ContainerKind(
+        data_type="contacts",
+        object_type=CARD_STATE,
+        container_type=BOOK_STATE,
+        membership_key="addressBookIds",
+        hierarchical=False,
+        plural="address books",
+        rules=lambda profile: (profile.contacts.exclude_address_books, []),
+    )
 
     def object_path(
         self, ctx: SyncContext, container_id: str, object_id: str, *, suffix: str = ".json"

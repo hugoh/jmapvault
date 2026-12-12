@@ -1,0 +1,58 @@
+# Operations
+
+## Running backups
+
+`--profile` can be left out when the config holds a single profile.
+`backup --all-profiles` runs every profile in turn, sorted by name, and exits
+with the highest per-profile code; a fatal error in one profile does not stop
+the others. It cannot be combined with `--profile`.
+`backup` accepts `--only mail,contacts` (any of `mail`, `contacts`,
+`calendars`, `sieve`, `settings`) and `--concurrency N`. `verify --deep`
+re-hashes stored content; `verify --json` prints the report as JSON.
+
+## Pairing with restic or borg
+
+jmapvault keeps a current mirror; use a snapshot tool for history,
+encryption and off-site copies. Run the backup, then the snapshot:
+
+```sh
+jmapvault --profile personal backup && restic backup /srv/backup/mail-alice
+```
+
+Do not set `mail.compress = "zstd"` when restic or borg backs up the
+directory: they compress themselves, and uncompressed files deduplicate
+better.
+
+## Scheduling
+
+Ready-made units are in `examples/`:
+
+- [systemd user units](../examples/systemd): `jmapvault@.service` and
+  `jmapvault@.timer`, one instance per profile
+- [launchd agent](../examples/launchd/net.hugoh.jmapvault.plist) for macOS
+- [example config](../examples/config.toml)
+
+Scheduled runs should use `--log-format json --progress log`.
+
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success |
+| 1 | Completed, but some items or data types had errors |
+| 2 | Fatal: bad config, authentication failure, lock held, server unreachable |
+
+`verify` exits 1 when it finds missing or corrupt files, and 2 when there is
+no state database. `export` uses the same codes (see [Exporting](exporting.md)).
+
+## Logging and progress
+
+- `--log-format text|json` (global, default `text`): logs go to stderr; `json`
+  prints one object per line with `timestamp`, `level`, `logger`, `message`
+  and, where relevant, `account`, `data_type` and `item_id`.
+- `-v` / `--verbose`: debug logging for jmapvault.
+- `backup --progress auto|rich|log|none`: `auto` shows progress bars on a
+  terminal and log lines otherwise. `log` writes a line per data type every 30
+  seconds or 10%, and at the end.
+
+Each real run writes a record to `.jmapvault/runs/` and prints a summary.
