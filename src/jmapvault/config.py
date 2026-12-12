@@ -33,6 +33,24 @@ class _Strict(BaseModel):
 class MailConfig(_Strict):
     compress: Literal["none", "zstd"] = "none"
     exports: list[str] = []
+    exclude_mailboxes: list[str] = []
+    exclude_roles: list[str] = []
+
+    @field_validator("exclude_mailboxes")
+    @classmethod
+    def _check_patterns(cls, patterns: list[str]) -> list[str]:
+        for pattern in patterns:
+            if not pattern or any(not part for part in pattern.split("/")):
+                raise ValueError(f"mailbox pattern {pattern!r} has an empty path segment")
+        return patterns
+
+    @field_validator("exclude_roles")
+    @classmethod
+    def _normalize_roles(cls, roles: list[str]) -> list[str]:
+        normalized = [role.strip().lower() for role in roles]
+        if any(not role for role in normalized):
+            raise ValueError("mailbox roles must not be empty")
+        return normalized
 
     @field_validator("exports")
     @classmethod

@@ -14,6 +14,7 @@ class TypeStats(BaseModel):
     new: int = 0
     updated: int = 0
     deleted: int = 0
+    excluded: int = 0
     errors: int = 0
     pending: int = 0
     bytes: int = 0

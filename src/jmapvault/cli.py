@@ -41,6 +41,8 @@ from jmapvault.export import (
 )
 from jmapvault.export.view import render_export_result
 from jmapvault.logging_setup import LogFormat, configure_logging
+from jmapvault.mailbox_report import mailbox_report
+from jmapvault.mailbox_view import render_mailbox_report
 from jmapvault.meta import ensure_meta
 from jmapvault.oauth import login_oauth
 from jmapvault.progress import ProgressMode, choose_reporter
@@ -114,6 +116,24 @@ def discover(
         typer.echo(report.model_dump_json(indent=2))
     else:
         render_report(report, Console())
+
+
+@app.command()
+def mailboxes(
+    ctx: typer.Context,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the report as JSON.")] = False,
+) -> None:
+    """List mailboxes and whether they are backed up (see mail.exclude_*)."""
+    profile = _load_profile(_options(ctx))
+
+    async def run(client: AsyncJMAPClient):
+        return await mailbox_report(profile, client)
+
+    report = _connect_and_run(profile, run)
+    if as_json:
+        typer.echo(report.model_dump_json(indent=2))
+    else:
+        render_mailbox_report(report, Console())
 
 
 @app.command()

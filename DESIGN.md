@@ -29,7 +29,7 @@ Command: `jmapvault` (short alias `jvault`). License: AGPL-3.0 (inherited from
 
 ```text
 cli (Typer)
- └── commands: init, discover, backup, status, verify, export
+ └── commands: init, discover, mailboxes, backup, status, verify, export
       ├── config      pydantic-settings + TOML, credential resolution
       ├── session     jmaplib AsyncJMAPClient, capability discovery
       ├── engine      orchestrates per-type syncers, concurrency, errors
@@ -127,6 +127,8 @@ max_wait_seconds = 60.0                   # longest single wait, incl. Retry-Aft
 [profiles.personal.mail]
 compress = "none"                         # none | zstd
 exports = []                              # must stay empty; see `export mail`
+exclude_mailboxes = []                    # path globs, e.g. ["Archive", "Lists/*"]
+exclude_roles = []                        # JMAP roles, e.g. ["junk", "trash"]
 
 [profiles.personal.contacts]
 exports = ["vcard"]
@@ -382,6 +384,32 @@ Per account, per data type:
    calendar events (small, mutable) refetch and rewrite every object, writing
    only files whose content changed.
 
+**Mailbox exclusions.** `mail.exclude_mailboxes` (path patterns) and
+`mail.exclude_roles` (JMAP roles) are kept apart so a folder name can never be
+mistaken for a role. Patterns are split on `/` and matched segment by segment
+with `fnmatchcase`, against the leading segments of a mailbox's path, so a
+pattern also matches every subfolder; a role matches the mailbox or any
+ancestor (`mailbox_filter.MailboxFilter`). An email is excluded only when all
+of its `mailboxIds` are excluded (the semantics of JMAP's `inMailboxOtherThan`
+filter). When exclusions are configured, or were in force on the last run,
+`plan()` fetches `Mailbox/get` (reused to write `mailboxes.json`) and:
+
+- drops missing emails that are only in excluded mailboxes, using one
+  `Email/get` of `size` and `mailboxIds` that also gives the byte total for
+  progress; the download pager filters again for emails moved since;
+- with `allow_delete = true`, tombstones live items whose stored
+  `mailboxIds` are all excluded, in the run's final transaction; the normal
+  grace period and purge then apply. With `allow_delete = false` they stay;
+- compares the excluded mailbox ids with those stored by the last run (the
+  `_mail_exclusions` row of `sync_state`, a sorted JSON list; rows whose data
+  type starts with `_` are bookkeeping and hidden from `status`). If a
+  mailbox excluded then is not now, `/changes` would never mention its
+  emails, so the run does a full listing instead. After an unsettled listing
+  the stored ids are not updated, so the next run lists again.
+
+Emails moved into or out of an excluded mailbox arrive as `updated` through
+`/changes` and are handled by the rules above.
+
 **Listing consistency.** `/query` is paged by `position`, so if an earlier
 item is deleted between two page requests every later item shifts down and
 one is skipped: it would never be backed up (`/changes` from the captured
@@ -444,6 +472,7 @@ jmapvault auth set [--stdin]           # store the secret in the keyring
 jmapvault auth login                   # oauth2: authorize, store the token
 jmapvault auth logout                  # oauth2: delete the stored token
 jmapvault discover [--json]
+jmapvault mailboxes [--json]           # mailboxes and whether they are backed up
 jmapvault backup [--only TYPES] [--dry-run] [--concurrency N]
                  [--progress auto|rich|log|none] [--all-profiles]
 jmapvault status

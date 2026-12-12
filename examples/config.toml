@@ -30,6 +30,11 @@ max_wait_seconds = 60.0  # longest single wait, Retry-After included
 [profiles.personal.mail]
 compress = "none"  # none | zstd; keep "none" with restic/borg
 exports = []  # Maildir export is not implemented yet
+# Mailboxes not to back up; each also covers its subfolders. Paths use shell
+# wildcards within one level (`*` never crosses `/`). Roles are JMAP roles.
+# Check the result with `jmapvault mailboxes`.
+# exclude_mailboxes = ["Archive", "Lists/*"]
+# exclude_roles = ["junk", "trash"]
 
 [profiles.personal.contacts]
 exports = ["vcard"]

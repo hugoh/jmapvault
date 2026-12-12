@@ -73,7 +73,9 @@ before the subcommand.
    with `--stdin`.
 
 3. See what the server offers and what can be backed up:
-   `jmapvault --profile personal discover` (`--json` for machine output)
+   `jmapvault --profile personal discover` (`--json` for machine output).
+   `jmapvault --profile personal mailboxes` lists the mailboxes and which
+   ones are backed up (see Excluding mailboxes).
 
 4. Preview the first run, which writes nothing (the plan goes to stdout, logs
    to stderr): `jmapvault --profile personal backup --dry-run`
@@ -141,6 +143,46 @@ are only present in the JSON files.
 
 A type is backed up for an account only if the account advertises the
 matching JMAP capability. `discover` shows which ones it does.
+
+## Excluding mailboxes
+
+Mailboxes (folders, or labels on Fastmail) can be left out of the backup:
+
+```toml
+[profiles.personal.mail]
+exclude_mailboxes = ["Archive", "Lists/*"]
+exclude_roles = ["junk", "trash"]
+```
+
+- `exclude_mailboxes` holds paths such as `Parent/Child`, matched case
+  sensitively, with shell wildcards inside one path level: `*`, `?` and
+  `[...]` (`*` never crosses `/`; write `[*]` for a literal `*`). A pattern
+  also covers every subfolder: `Archive` excludes `Archive/2020` too, and
+  `Lists/*` excludes everything under `Lists` but not `Lists` itself.
+- `exclude_roles` holds JMAP mailbox roles (`junk`, `trash`, `sent`,
+  `drafts`, `archive`, ...). Roles do not depend on the folder's name or
+  language. A role also covers the folder's subfolders. The two lists are
+  separate, so a folder that happens to be named `junk` is only matched by
+  `exclude_mailboxes`.
+- An email is left out only when every mailbox it is in is excluded: an
+  email in `Archive` and `Inbox` is still backed up.
+- `jmapvault mailboxes` (`--json` for machine output) connects to the server
+  and lists each mailbox with its role, email count, whether it is backed up
+  and the rule that excludes it. It warns about patterns and roles that match
+  no mailbox. `backup --dry-run` shows how many new emails would be skipped.
+
+Emails that are already in the backup when their mailbox becomes excluded
+(the config changed, the mailbox was renamed, or the email was moved):
+
+- `allow_delete = false`: they stay in the backup.
+- `allow_delete = true`: they are treated like emails deleted on the server:
+  left out of `index.jsonl` at once, and their files removed after
+  `delete_grace_days`. Until then, removing the exclusion brings them back.
+
+When a mailbox stops being excluded (the rule was removed, or the mailbox was
+renamed so it no longer matches), the next run lists every email once to
+fetch the ones it skipped. The run summary's `Excluded` column counts emails
+skipped or removed because of exclusions.
 
 ## Exporting
 
@@ -326,6 +368,8 @@ Each profile is a table `[profiles.<name>]`.
 |---|---|---|---|
 | `compress` | `none`, `zstd` | `none` | Compress stored messages (needs the `zstd` extra) |
 | `exports` | list | `[]` | Rejected when non-empty: Maildir/mbox export is the on-demand `export mail` command, not a per-run export |
+| `exclude_mailboxes` | list of path patterns | `[]` | Mailboxes (and their subfolders) not to back up; see Excluding mailboxes |
+| `exclude_roles` | list of mailbox roles | `[]` | Mailboxes with these roles (and their subfolders) not to back up |
 
 `[profiles.<name>.contacts]`:
 

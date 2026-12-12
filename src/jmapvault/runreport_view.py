@@ -40,7 +40,8 @@ def render_run_report(report: RunReport, console: Console, report_path: Path | N
 def _summary_table(report: RunReport) -> Table:
     table = Table(title="Backup summary")
     table.add_column("Account/type")
-    for column in ("New", "Updated", "Deleted", "Errors", "Pending", "Bytes", "Duration"):
+    columns = ("New", "Updated", "Deleted", "Excluded", "Errors", "Pending", "Bytes", "Duration")
+    for column in columns:
         table.add_column(column, justify="right")
     for name, stats in report.stats.items():
         table.add_row(
@@ -48,6 +49,7 @@ def _summary_table(report: RunReport) -> Table:
             str(stats.new),
             str(stats.updated),
             str(stats.deleted),
+            str(stats.excluded),
             str(stats.errors),
             str(stats.pending),
             human_bytes(stats.bytes),

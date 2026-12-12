@@ -677,3 +677,32 @@ def test_backup_with_a_rejected_credential_exits_2_with_the_hint(configured, des
     assert result.exit_code == ExitCode.FATAL
     assert "jmapvault auth" in result.output
     assert not list(destination.rglob(".dl-*"))
+
+
+def test_mailboxes_lists_what_is_backed_up(config_path, destination, monkeypatch, server):
+    configure(config_path, destination, monkeypatch)
+    text = config_path.read_text()
+    config_path.write_text(
+        text + '\n[profiles.p.mail]\nexclude_mailboxes = ["Archive", "Nope"]\n'
+        'exclude_roles = ["junk"]\n'
+    )
+    server.add_mailbox("A1", "spam", "Spam", role="junk")
+    server.add_email("A1", b"x", mailboxes=["inbox", "archive"])
+
+    result = invoke(config_path, "mailboxes", "--json")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    report = json.loads(result.stdout)
+    [account] = report["accounts"]
+    rows = {row["path"]: row for row in account["mailboxes"]}
+    assert rows["Inbox"]["backed_up"] is True
+    assert rows["Inbox"]["total_emails"] == 1
+    assert rows["Archive"]["excluded_by"] == "pattern 'Archive'"
+    assert rows["Spam"]["excluded_by"] == "role junk"
+    assert account["unused_rules"] == ["pattern 'Nope'"]
+
+    text_result = invoke(config_path, "mailboxes")
+
+    assert text_result.exit_code == ExitCode.OK, text_result.output
+    assert "pattern 'Nope' matches no mailbox" in text_result.output
+    assert "still backed up" in text_result.output
