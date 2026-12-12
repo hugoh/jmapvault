@@ -13,6 +13,7 @@ from hashlib import sha256
 from typing import Any
 
 from jmap.core.errors import JMAPError
+from jmap.models.responses import GetResponse
 
 from jmapvault.changes import ChangeSet, ResyncRequired, collect_changes
 from jmapvault.engine import Plan, SyncContext, describe_error
@@ -20,6 +21,17 @@ from jmapvault.errors import reraise_if_authentication_failure
 from jmapvault.state import Item
 from jmapvault.store import json_bytes, write_bytes_if_changed
 from jmapvault.syncers.consistency import ItemOutcome, list_everything, settle_pending
+from jmapvault.syncers.exclusions import (
+    ContainerKind,
+    Exclusions,
+    excludes,
+    plan_exclusions,
+    record_exclusions,
+    remove_excluded,
+    screen_missing,
+    summary_parts,
+    summary_prefix,
+)
 from jmapvault.syncers.retire import (
     expired_tombstones,
     item_files,
@@ -43,6 +55,7 @@ class ObjectsPlan(Plan):
     resync: bool = False
     listing: bool = False
     purgeable: int = 0
+    exclusions: Exclusions | None = None
 
     @property
     def fetch_ids(self) -> list[str]:
@@ -57,6 +70,9 @@ class ObjectSyncer:
     listing alone says nothing about content changes. Ids pending from earlier runs
     are retried first (see ``syncers.consistency``), and when an export is enabled,
     live objects without their export file are refetched so it gets written.
+
+    Objects only in containers excluded by ``kind.rules`` are not written; ones
+    already stored are left as they are (see ``syncers.exclusions``).
     """
 
     data_type: str
@@ -66,6 +82,7 @@ class ObjectSyncer:
     container_ids_key: str
     container_index_name: str
     export_suffix: str
+    kind: ContainerKind
 
     def __init__(self, page_size: int | None = None) -> None:
         self._page_size = page_size
@@ -85,9 +102,21 @@ class ObjectSyncer:
         return self._page_size or min(ctx.client.session.limits.max_objects_in_get, MAX_PAGE_SIZE)
 
     async def plan(self, ctx: SyncContext) -> ObjectsPlan:
+        exclusions = await plan_exclusions(ctx, self.kind)
+        plan = await self._plan_objects(ctx, exclusions)
+        plan.exclusions = exclusions
+        if exclusions is not None:
+            screened = await screen_missing(
+                ctx, self.kind, exclusions, plan.missing_ids, self._page_size_for(ctx)
+            )
+            if screened is not None:
+                plan.missing_ids = screened[0]
+        return self._finish_plan(ctx, plan)
+
+    async def _plan_objects(self, ctx: SyncContext, exclusions: Exclusions | None) -> ObjectsPlan:
         since = ctx.state.get_sync_state(ctx.account_id, self.object_type)
-        if since is None:
-            return self._finish_plan(ctx, await self._plan_listing(ctx))
+        if since is None or (exclusions is not None and exclusions.reincluded):
+            return await self._plan_listing(ctx)
         try:
             changes = await collect_changes(
                 ctx.client, ctx.account_id, self.object_type, since, self._page_size_for(ctx)
@@ -99,8 +128,8 @@ class ObjectSyncer:
             )
             plan = await self._plan_listing(ctx)
             plan.resync = True
-            return self._finish_plan(ctx, plan)
-        return self._finish_plan(ctx, await self._plan_incremental(ctx, changes))
+            return plan
+        return await self._plan_incremental(ctx, changes, exclusions)
 
     def _finish_plan(self, ctx: SyncContext, plan: ObjectsPlan) -> ObjectsPlan:
         if ctx.profile.allow_delete:
@@ -115,13 +144,17 @@ class ObjectSyncer:
             parts.append(f"{len(plan.pending_ids)} retried")
         if plan.purgeable:
             parts.append(f"{plan.purgeable} to purge")
-        plan.summary = ("resync: " if plan.resync else "") + ", ".join(parts)
+        parts.extend(summary_parts(self.kind, plan.exclusions))
+        prefix = summary_prefix(plan.exclusions) or ("resync: " if plan.resync else "")
+        plan.summary = prefix + ", ".join(parts)
         return plan
 
-    async def _plan_incremental(self, ctx: SyncContext, changes: ChangeSet) -> ObjectsPlan:
+    async def _plan_incremental(
+        self, ctx: SyncContext, changes: ChangeSet, exclusions: Exclusions | None
+    ) -> ObjectsPlan:
         pending = ctx.state.pending_ids(ctx.account_id, self.object_type)
         touched = dict.fromkeys(
-            [*pending, *changes.created, *changes.updated, *self._missing_exports(ctx)]
+            [*pending, *changes.created, *changes.updated, *self._missing_exports(ctx, exclusions)]
         )
         missing: list[str] = []
         refresh: list[str] = []
@@ -173,17 +206,23 @@ class ObjectSyncer:
             listing=True,
         )
 
-    def _missing_exports(self, ctx: SyncContext) -> list[str]:
+    def _missing_exports(self, ctx: SyncContext, exclusions: Exclusions | None) -> list[str]:
+        """Live objects without their export; excluded ones are left as they are."""
         if not self.wants_export(ctx):
             return []
         return [
             item.item_id
             for item in ctx.state.live_items(ctx.account_id, self.object_type)
             if not self._has_export(item)
+            and not excludes(exclusions, item.meta.get(self.container_ids_key))
         ]
 
     def _has_export(self, item: Item) -> bool:
         return any(path.endswith(self.export_suffix) for path in item_files(item))
+
+    def _is_stored(self, ctx: SyncContext, object_id: str) -> bool:
+        item = ctx.state.get_item(ctx.account_id, self.object_type, object_id)
+        return item is not None and item.deleted_at is None
 
     def _is_present(self, ctx: SyncContext, object_id: str) -> bool:
         item = ctx.state.get_item(ctx.account_id, self.object_type, object_id)
@@ -205,15 +244,22 @@ class ObjectSyncer:
     async def apply(self, ctx: SyncContext, plan: Plan) -> None:
         assert isinstance(plan, ObjectsPlan)
         container_state = plan.container_state
+        exclusions = plan.exclusions
         if plan.containers_changed:
-            container_state = await self._write_containers(ctx)
+            container_state = await self._write_containers(
+                ctx, exclusions.fetched if exclusions else None
+            )
         fetch_ids = plan.fetch_ids
         ctx.reporter.start(self.data_type, len(fetch_ids))
+        if exclusions is not None:
+            ctx.stats.excluded += len(exclusions.skipped_ids)
         outcome = ItemOutcome()
         try:
             page_size = self._page_size_for(ctx)
             for start in range(0, len(fetch_ids), page_size):
-                await self._fetch_batch(ctx, fetch_ids[start : start + page_size], outcome)
+                await self._fetch_batch(
+                    ctx, fetch_ids[start : start + page_size], outcome, exclusions
+                )
         finally:
             ctx.reporter.finish(self.data_type)
         destroyed_ids = [*plan.destroyed_ids, *sorted(outcome.gone)]
@@ -222,25 +268,31 @@ class ObjectSyncer:
             ctx.stats.deleted += ctx.state.tombstone_items(
                 ctx.account_id, self.object_type, destroyed_ids
             )
+            remove_excluded(ctx, self.kind, exclusions)
             settle_pending(ctx, self.object_type, outcome, plan.pending_ids)
             if plan.object_state:
                 ctx.state.set_sync_state(ctx.account_id, self.object_type, plan.object_state)
             if container_state:
                 ctx.state.set_sync_state(ctx.account_id, self.container_type, container_state)
+            record_exclusions(ctx, self.kind, exclusions, settled=plan.object_state is not None)
         if ctx.profile.allow_delete:
             purge_expired(ctx, self.object_type)
         else:
             trash_files(ctx, doomed)
 
-    async def _write_containers(self, ctx: SyncContext) -> str | None:
-        try:
-            response = await ctx.client.call(
-                f"{self.container_type}/get", {"ids": None}, account_id=ctx.account_id
-            )
-        except JMAPError as error:
-            reraise_if_authentication_failure(error)
-            ctx.record_error(describe_error(error))
-            return None
+    async def _write_containers(
+        self, ctx: SyncContext, fetched: GetResponse[Any] | None
+    ) -> str | None:
+        response = fetched
+        if response is None:
+            try:
+                response = await ctx.client.call(
+                    f"{self.container_type}/get", {"ids": None}, account_id=ctx.account_id
+                )
+            except JMAPError as error:
+                reraise_if_authentication_failure(error)
+                ctx.record_error(describe_error(error))
+                return None
         containers = sorted((c.to_wire() for c in response.items), key=lambda c: c["id"])
         write_bytes_if_changed(
             ctx.store.absolute(self._containers_path(ctx)), json_bytes(containers)
@@ -248,7 +300,11 @@ class ObjectSyncer:
         return response.state
 
     async def _fetch_batch(
-        self, ctx: SyncContext, object_ids: list[str], outcome: ItemOutcome
+        self,
+        ctx: SyncContext,
+        object_ids: list[str],
+        outcome: ItemOutcome,
+        exclusions: Exclusions | None,
     ) -> None:
         try:
             response = await ctx.client.call(
@@ -265,8 +321,14 @@ class ObjectSyncer:
         stored: list[tuple[str, str, str, dict[str, Any]]] = []
         for obj in response.items:
             assert obj.id is not None
+            wire = obj.to_wire()
+            if excludes(exclusions, wire.get(self.container_ids_key)):
+                if not self._is_stored(ctx, obj.id):
+                    ctx.stats.excluded += 1
+                ctx.reporter.advance(self.data_type)
+                continue
             try:
-                stored.append(self._write_object(ctx, obj.id, obj.to_wire()))
+                stored.append(self._write_object(ctx, obj.id, wire))
             except Exception as error:
                 outcome.fail_item(ctx, obj.id, describe_error(error))
             ctx.reporter.advance(self.data_type)

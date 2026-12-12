@@ -693,10 +693,12 @@ def test_mailboxes_lists_what_is_backed_up(config_path, destination, monkeypatch
 
     assert result.exit_code == ExitCode.OK, result.output
     report = json.loads(result.stdout)
-    [account] = report["accounts"]
-    rows = {row["path"]: row for row in account["mailboxes"]}
+    [section] = report["types"]
+    assert section["data_type"] == "mail"
+    [account] = section["accounts"]
+    rows = {row["path"]: row for row in account["containers"]}
     assert rows["Inbox"]["backed_up"] is True
-    assert rows["Inbox"]["total_emails"] == 1
+    assert rows["Inbox"]["total"] == 1
     assert rows["Archive"]["excluded_by"] == "pattern 'Archive'"
     assert rows["Spam"]["excluded_by"] == "role junk"
     assert account["unused_rules"] == ["pattern 'Nope'"]
@@ -704,5 +706,51 @@ def test_mailboxes_lists_what_is_backed_up(config_path, destination, monkeypatch
     text_result = invoke(config_path, "mailboxes")
 
     assert text_result.exit_code == ExitCode.OK, text_result.output
-    assert "pattern 'Nope' matches no mailbox" in text_result.output
+    assert "pattern 'Nope' matches nothing" in text_result.output
     assert "still backed up" in text_result.output
+
+
+def test_containers_lists_every_excludable_type(config_path, destination, monkeypatch, pim):
+    configure(config_path, destination, monkeypatch)
+    config_path.write_text(
+        config_path.read_text()
+        + '\n[profiles.p.contacts]\nexclude_address_books = ["Work"]\n'
+        + '\n[profiles.p.calendars]\nexclude_calendars = ["cal2"]\n'
+    )
+    pim.add_address_book("A1", "ab1", "Personal")
+    pim.add_address_book("A1", "ab2", "Work")
+    pim.add_calendar("A1", "cal1", "Home")
+    pim.add_calendar("A1", "cal2", "Holidays")
+
+    result = invoke(config_path, "containers", "--json")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    sections = {s["data_type"]: s for s in json.loads(result.stdout)["types"]}
+    assert list(sections) == ["mail", "contacts", "calendars"]
+
+    def excluded(data_type):
+        [account] = sections[data_type]["accounts"]
+        return {row["path"] for row in account["containers"] if not row["backed_up"]}
+
+    assert excluded("mail") == set()
+    assert excluded("contacts") == {"Work"}
+    assert excluded("calendars") == {"Holidays"}
+
+    text = invoke(config_path, "containers", "--type", "contacts")
+    assert text.exit_code == ExitCode.OK, text.output
+    assert "Address books" in text.output
+    assert "Mailboxes" not in text.output
+
+
+def test_containers_refuses_a_type_the_profile_does_not_back_up(
+    config_path, destination, monkeypatch, pim
+):
+    configure(config_path, destination, monkeypatch)
+    config_path.write_text(
+        config_path.read_text().replace("[profiles.p]", '[profiles.p]\ntypes = ["mail"]')
+    )
+
+    result = invoke(config_path, "containers", "--type", "calendars")
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "calendars not in the profile's types" in result.output

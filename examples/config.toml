@@ -32,12 +32,15 @@ compress = "none"  # none | zstd; keep "none" with restic/borg
 exports = []  # Maildir export is not implemented yet
 # Mailboxes not to back up; each also covers its subfolders. Paths use shell
 # wildcards within one level (`*` never crosses `/`). Roles are JMAP roles.
-# Check the result with `jmapvault mailboxes`.
+# Check the result with `jmapvault containers`.
 # exclude_mailboxes = ["Archive", "Lists/*"]
 # exclude_roles = ["junk", "trash"]
 
 [profiles.personal.contacts]
 exports = ["vcard"]
+# Address books not to back up: whole-name patterns or exact ids.
+# exclude_address_books = ["Shared*"]
 
 [profiles.personal.calendars]
 exports = ["ics"]
+# exclude_calendars = ["Holidays"]

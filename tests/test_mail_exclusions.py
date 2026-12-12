@@ -4,7 +4,7 @@ import pytest
 
 from jmapvault.state import StateDB, state_db_path
 from jmapvault.store import encode_component
-from jmapvault.syncers.mail import MailSyncer
+from jmapvault.syncers import mail as mail_syncer
 from tests.mail_helpers import RAW_1, RAW_2, RAW_3, backup, make_profile, object_files
 
 pytestmark = pytest.mark.anyio
@@ -170,7 +170,7 @@ async def test_a_dry_run_reports_excluded_mailboxes_and_writes_nothing(spam, des
     report = await backup(excluding(destination, "Spam"), dry_run=True)
 
     assert report.plan == [
-        "A1 mail: 0 new, 0 deleted, 1 skipped (excluded mailboxes), 2 mailbox(es) excluded"
+        "A1 mail: 0 new, 0 deleted, 1 skipped (excluded mailboxes), 2 mailboxes excluded"
     ]
     assert not destination.exists()
 
@@ -187,10 +187,10 @@ async def test_the_exclusion_bookkeeping_is_not_listed_as_a_sync_state(spam, des
 
 
 async def test_the_download_pager_filters_when_planning_could_not(spam, destination, monkeypatch):
-    async def no_screening(self, ctx, plan, mailbox_filter):
+    async def no_screening(*args, **kwargs):
         return None
 
-    monkeypatch.setattr(MailSyncer, "_screen_missing", no_screening)
+    monkeypatch.setattr(mail_syncer, "screen_missing", no_screening)
     spam.add_email("A1", RAW_1, mailboxes=["spam"])
     spam.add_email("A1", RAW_2, mailboxes=["inbox"])
 

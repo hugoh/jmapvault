@@ -2,6 +2,7 @@ from typing import Any
 
 from jmapvault.engine import SyncContext
 from jmapvault.ical import jscalendar_to_ics
+from jmapvault.syncers.exclusions import ContainerKind
 from jmapvault.syncers.objects import ObjectSyncer
 
 EVENT_STATE = "CalendarEvent"
@@ -23,6 +24,15 @@ class CalendarsSyncer(ObjectSyncer):
     container_ids_key = "calendarIds"
     container_index_name = "calendars"
     export_suffix = ".ics"
+    kind = ContainerKind(
+        data_type="calendars",
+        object_type=EVENT_STATE,
+        container_type=CALENDAR_STATE,
+        membership_key="calendarIds",
+        hierarchical=False,
+        plural="calendars",
+        rules=lambda profile: (profile.calendars.exclude_calendars, []),
+    )
 
     def object_path(
         self, ctx: SyncContext, container_id: str, object_id: str, *, suffix: str = ".json"

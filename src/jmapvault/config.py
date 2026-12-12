@@ -30,11 +30,24 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+def _check_names(patterns: list[str]) -> list[str]:
+    if any(not pattern for pattern in patterns):
+        raise ValueError("exclusion patterns must not be empty")
+    return patterns
+
+
 class MailConfig(_Strict):
     compress: Literal["none", "zstd"] = "none"
     exports: list[str] = []
     exclude_mailboxes: list[str] = []
     exclude_roles: list[str] = []
+
+    @field_validator("exports")
+    @classmethod
+    def _reject_unimplemented_exports(cls, exports: list[str]) -> list[str]:
+        if exports:
+            raise ValueError(f"mail export {exports[0]!r} is not supported yet")
+        return exports
 
     @field_validator("exclude_mailboxes")
     @classmethod
@@ -52,20 +65,19 @@ class MailConfig(_Strict):
             raise ValueError("mailbox roles must not be empty")
         return normalized
 
-    @field_validator("exports")
-    @classmethod
-    def _reject_unimplemented_exports(cls, exports: list[str]) -> list[str]:
-        if exports:
-            raise ValueError(f"mail export {exports[0]!r} is not supported yet")
-        return exports
-
 
 class ContactsConfig(_Strict):
     exports: list[Literal["vcard"]] = ["vcard"]
+    exclude_address_books: list[str] = []
+
+    _check_exclusions = field_validator("exclude_address_books")(_check_names)
 
 
 class CalendarsConfig(_Strict):
     exports: list[Literal["ics"]] = ["ics"]
+    exclude_calendars: list[str] = []
+
+    _check_exclusions = field_validator("exclude_calendars")(_check_names)
 
 
 class RetriesConfig(_Strict):
