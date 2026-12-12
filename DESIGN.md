@@ -98,46 +98,10 @@ library swap touches one place.
 ## Configuration
 
 User config: `~/.config/jmapvault/config.toml` (XDG; platform dir on macOS).
-
-```toml
-[profiles.personal]
-server = "https://mail.example.com"     # or omit and use discovery from `user`
-user = "alice@example.com"
-auth = "basic"                            # basic | bearer | oauth2
-password_command = "op read op://Personal/jmap/app-password"
-# or: credential = "keyring"  (service "jmapvault", username = user)
-# with auth = "oauth2" (see `auth login`):
-# [profiles.personal.oauth]
-# client_id = "..."                       # optional with dynamic registration
-# issuer = "https://auth.example.com"     # optional; else discovered
-# scopes = []                             # default: server's choice
-# flow = "device"                         # device | browser
-destination = "/srv/backup/mail-alice"
-types = ["mail", "contacts", "calendars", "sieve", "settings"]
-accounts = "primary"                      # primary | all | ["accountId", ...]
-allow_delete = false
-delete_grace_days = 30
-concurrency = 8
-
-[profiles.personal.retries]
-max_attempts = 5                          # per request, first try included
-initial_backoff_seconds = 1.0
-max_wait_seconds = 60.0                   # longest single wait, incl. Retry-After
-
-[profiles.personal.mail]
-compress = "none"                         # none | zstd
-exports = []                              # must stay empty; see `export mail`
-exclude_mailboxes = []                    # path globs, e.g. ["Archive", "Lists/*"]
-exclude_roles = []                        # JMAP roles, e.g. ["junk", "trash"]
-
-[profiles.personal.contacts]
-exports = ["vcard"]
-exclude_address_books = []                # name globs or ids
-
-[profiles.personal.calendars]
-exports = ["ics"]
-exclude_calendars = []                    # name globs or ids
-```
+Profiles are `[profiles.<name>]` tables validated by pydantic models in
+`jmapvault.config`, with unknown keys rejected. The keys are documented once,
+in [docs/configuration.md](docs/configuration.md), with a commented example in
+[examples/config.toml](examples/config.toml).
 
 Credential resolution order: `JMAPVAULT_PASSWORD` / `JMAPVAULT_TOKEN` env var →
 `password_command` → keyring. Secrets are never written to the backup
