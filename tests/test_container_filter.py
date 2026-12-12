@@ -110,9 +110,9 @@ def test_flat_containers_match_the_whole_name():
 
 
 def test_unused_rules_are_reported_even_when_another_rule_also_matches():
-    mailbox_filter = make_filter(["Spam", "Archiv", "Archive/2020"], ["junk", "trash"])
+    mailbox_filter = make_filter(["Spam", "Archives", "Archive/2020"], ["junk", "trash"])
 
-    assert mailbox_filter.unused_rules() == ["pattern 'Archiv'", "role trash"]
+    assert mailbox_filter.unused_rules() == ["pattern 'Archives'", "role trash"]
 
 
 def test_decisions_name_the_first_matching_rule_roles_first():
