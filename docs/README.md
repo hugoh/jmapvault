@@ -10,4 +10,4 @@ The [project README](https://github.com/hugoh/jmapvault/blob/main/README.md) cov
   exit codes, logging
 - [Storage](storage.md): on-disk layout, incremental runs and deletions
 
-Contributors: see [DESIGN.md](../DESIGN.md) for design decisions.
+Contributors: see [DESIGN.md](https://github.com/hugoh/jmapvault/blob/main/DESIGN.md) for design decisions.

@@ -27,10 +27,10 @@ better.
 
 Ready-made units are in `examples/`:
 
-- [systemd user units](../examples/systemd): `jmapvault@.service` and
+- [systemd user units](https://github.com/hugoh/jmapvault/tree/main/examples/systemd): `jmapvault@.service` and
   `jmapvault@.timer`, one instance per profile
-- [launchd agent](../examples/launchd/net.hugoh.jmapvault.plist) for macOS
-- [example config](../examples/config.toml)
+- [launchd agent](https://github.com/hugoh/jmapvault/blob/main/examples/launchd/net.hugoh.jmapvault.plist) for macOS
+- [example config](https://github.com/hugoh/jmapvault/blob/main/examples/config.toml)
 
 Scheduled runs should use `--log-format json --progress log`.
 

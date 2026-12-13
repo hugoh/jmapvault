@@ -57,6 +57,9 @@ dev = [
   "ty",
   "zstandard>=0.26.0",
 ]
+docs = [
+  "mkdocs<2",
+]
 
 [build-system]
 requires = ["hatch-vcs", "hatchling"]
