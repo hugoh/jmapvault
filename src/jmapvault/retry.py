@@ -18,14 +18,13 @@ from jmap.core.retry import RetryPolicy, parse_retry_after
 
 from jmapvault.config import RetriesConfig
 from jmapvault.errors import JmapvaultError
-from jmapvault.store import require_zstandard
+from jmapvault.store import TEMP_SUFFIX, require_zstandard
 
 RATE_LIMITED = 429
 UNAUTHORIZED = 401
 MAX_BLOB_BYTES = 2 * 1024**3
 ERROR_BODY_LIMIT = 512
 TEMP_PREFIX = ".dl-"
-TEMP_SUFFIX = ".tmp"
 SERVER_ERROR = 500
 STALL_GRACE_SECONDS = 60.0
 MIN_BYTES_PER_SECOND = 32 * 1024

@@ -10,6 +10,8 @@ from typing import Any, BinaryIO
 from jmapvault.errors import JmapvaultError
 
 TRASH_DIR = ".trash"
+TEMP_SUFFIX = ".tmp"
+ZSTD_SUFFIX = ".zst"
 _SAFE_COMPONENT = re.compile(r"[A-Za-z0-9_-]+")
 _SAFE_NAME = re.compile(r"[A-Za-z0-9_.-]+")
 
@@ -81,7 +83,7 @@ def _fsync_directory(directory: Path) -> None:
 @contextmanager
 def _atomic_file(path: Path, *, mode: int | None = None) -> Generator[BinaryIO]:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=TEMP_SUFFIX)
     try:
         with os.fdopen(fd, "wb") as handle:
             yield handle
@@ -143,7 +145,7 @@ class Store:
     def mail_object_path(self, account_id: str, sha256: str, *, compressed: bool) -> str:
         account = encode_component(account_id)
         digest = validate_component(sha256)
-        suffix = ".eml.zst" if compressed else ".eml"
+        suffix = f".eml{ZSTD_SUFFIX}" if compressed else ".eml"
         return f"{account}/mail/objects/{digest[:2]}/{digest[2:4]}/{digest}{suffix}"
 
     def container_index_path(self, account_id: str, area: str, name: str) -> str:

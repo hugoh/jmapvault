@@ -9,7 +9,6 @@ from jmapvault.errors import JmapvaultError
 from jmapvault.exit_codes import ExitCode
 from jmapvault.state import Item, StateDB, state_db_path
 
-ZSTD_SUFFIX = ".zst"
 _ESCAPED = re.compile(r"[\x00-\x1f\x7f/%]")
 _ESCAPED_WITH_DOTS = re.compile(r"[\x00-\x1f\x7f/%.]")
 _FALLBACK_NAME = "_"

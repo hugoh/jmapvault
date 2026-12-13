@@ -10,7 +10,6 @@ from datetime import datetime
 from pathlib import Path
 
 from jmapvault.export.common import (
-    ZSTD_SUFFIX,
     ExportFormat,
     ExportProblem,
     ExportResult,
@@ -24,8 +23,9 @@ from jmapvault.export.common import (
 )
 from jmapvault.export.containers import Container, ContainerTree
 from jmapvault.state import Item
+from jmapvault.store import TEMP_SUFFIX, ZSTD_SUFFIX
+from jmapvault.syncers.mail import EMAIL_STATE
 
-EMAIL = "Email"
 INBOX_ROLE = "inbox"
 FLAG_LETTERS = {"$draft": "D", "$flagged": "F", "$answered": "R", "$seen": "S"}
 FALLBACK_SENDER = "MAILER-DAEMON"
@@ -71,12 +71,12 @@ def export_mail(
     force: bool = False,
 ) -> ExportResult:
     items = read_items(destination)
-    account_id = choose_account(items, EMAIL, account)
+    account_id = choose_account(items, EMAIL_STATE, account)
     emails = [
         item
         for item in items
         if item.account_id == account_id
-        and item.data_type == EMAIL
+        and item.data_type == EMAIL_STATE
         and (include_deleted or item.deleted_at is None)
     ]
     referenced = {mailbox_id for item in emails for mailbox_id in _mailbox_ids(item)}
@@ -189,7 +189,7 @@ class _Exporter:
         path = self.output / f"{relative}.mbox"
         path.parent.mkdir(parents=True, exist_ok=True)
         handle, temp_name = tempfile.mkstemp(
-            dir=path.parent, prefix=f".{path.name}.", suffix=".tmp"
+            dir=path.parent, prefix=f".{path.name}.", suffix=TEMP_SUFFIX
         )
         try:
             with os.fdopen(handle, "wb") as out:

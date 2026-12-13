@@ -14,12 +14,10 @@ from jmapvault.exit_codes import ExitCode
 from jmapvault.lock import LOCK_FILE
 from jmapvault.meta import META_DIR
 from jmapvault.state import Item, StateDB, state_db_path
-from jmapvault.store import TRASH_DIR, Store, decode_component
+from jmapvault.store import TEMP_SUFFIX, TRASH_DIR, ZSTD_SUFFIX, Store, decode_component
+from jmapvault.syncers.mail import EMAIL_STATE
 from jmapvault.syncers.retire import item_files
 
-EMAIL = "Email"
-ZSTD_SUFFIX = ".zst"
-TEMP_SUFFIX = ".tmp"
 CONTAINER_INDEXES = {
     "contacts": {"addressbooks.json"},
     "calendars": {"calendars.json"},
@@ -155,7 +153,7 @@ class _Verifier:
     def _check_mail_indexes(self, live: list[Item]) -> None:
         by_account: dict[str, dict[str, str | None]] = defaultdict(dict)
         for item in live:
-            if item.data_type == EMAIL:
+            if item.data_type == EMAIL_STATE:
                 by_account[item.account_id][item.item_id] = item.sha256
         for account_id, expected in sorted(by_account.items()):
             relpath = self.store.mail_index_path(account_id)
