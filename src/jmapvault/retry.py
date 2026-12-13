@@ -14,7 +14,7 @@ from jmap.aio import AsyncJMAPClient
 from jmap.blobs import download_url
 from jmap.core.errors import AuthenticationError, RequestError, TransportError
 from jmap.core.ids import Id
-from jmap.core.retry import RetryPolicy
+from jmap.core.retry import RetryPolicy, parse_retry_after
 
 from jmapvault.config import RetriesConfig
 from jmapvault.errors import JmapvaultError
@@ -69,6 +69,19 @@ def is_transient(error: BaseException) -> bool:
     )
 
 
+def _download_backoff(max_wait_seconds: float):
+    """Stamina hook: the server's ``Retry-After`` when given, refused beyond ``max_wait``."""
+
+    def hook(error: BaseException) -> bool | float:
+        if not is_transient(error):
+            return False
+        if not isinstance(error, RequestError) or error.retry_after is None:
+            return True
+        return error.retry_after if error.retry_after <= max_wait_seconds else False
+
+    return hook
+
+
 class BlobTooLargeError(JmapvaultError):
     pass
 
@@ -116,7 +129,7 @@ async def download_blob_to(
 
 def _blob_attempts(retries: RetriesConfig):
     return stamina.retry_context(
-        on=is_transient,
+        on=_download_backoff(retries.max_wait_seconds),
         attempts=retries.max_attempts,
         timeout=None,
         wait_initial=retries.initial_backoff_seconds,
@@ -201,4 +214,5 @@ async def _refusal(response: httpx.Response) -> JMAPError:
         status=status,
         title=f"HTTP {status}",
         detail=body[:ERROR_BODY_LIMIT].decode("utf-8", "replace") or None,
+        retry_after=parse_retry_after(response.headers),
     )

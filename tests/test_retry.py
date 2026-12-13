@@ -154,3 +154,45 @@ async def test_download_404_is_not_retried(server, destination):
 
     assert report.exit_code == 1
     assert server.downloads == [bad.blob_id]
+
+
+@pytest.fixture
+def download_sleeps(monkeypatch):
+    recorded: list[float] = []
+
+    async def record(delay: float) -> None:
+        recorded.append(delay)
+
+    monkeypatch.setattr("stamina._core._smart_sleep", record)
+    return recorded
+
+
+async def test_download_429_honors_retry_after(server, destination, download_sleeps):
+    server.add_email("A1", RAW_1)
+    throttled = httpx.Response(429, headers={"Retry-After": "3"})
+    handler, calls = flaky(server._download_response, [throttled])
+    respx.get(url__regex=DOWNLOAD_RE).mock(side_effect=handler)
+
+    report = await backup(
+        make_profile(destination, retries={**FAST["retries"], "max_wait_seconds": 30})
+    )
+
+    assert report.exit_code == 0
+    assert len(calls) == 2
+    assert download_sleeps == [3.0]
+
+
+async def test_download_retry_after_beyond_max_wait_is_an_item_error(
+    server, destination, download_sleeps
+):
+    email = server.add_email("A1", RAW_1)
+    throttled = httpx.Response(429, headers={"Retry-After": "300"})
+    handler, calls = flaky(server._download_response, [throttled])
+    respx.get(url__regex=DOWNLOAD_RE).mock(side_effect=handler)
+
+    report = await backup(make_profile(destination, **FAST))
+
+    assert report.exit_code == 1
+    assert [error.item_id for error in report.errors] == [email.id]
+    assert len(calls) == 1
+    assert download_sleeps == []

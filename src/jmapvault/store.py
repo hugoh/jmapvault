@@ -194,15 +194,15 @@ class Store:
         """Move a fully written temp file to its content-addressed name.
 
         With ``durable=False`` the caller must call ``sync_files`` on the result before
-        recording it anywhere. When the object already exists (compressed or not) the
-        temp file is discarded.
+        recording it anywhere. A file already at the same path is replaced, since one
+        left by a crash before its fsync may be damaged; when only the other
+        compression variant exists, it is kept and the temp file is discarded.
         """
-        for variant in (False, True):
-            existing = self.mail_object_path(account_id, sha256, compressed=variant)
-            if self.absolute(existing).exists():
-                temp_path.unlink(missing_ok=True)
-                return existing
         relpath = self.mail_object_path(account_id, sha256, compressed=compressed)
+        other = self.mail_object_path(account_id, sha256, compressed=not compressed)
+        if not self.absolute(relpath).exists() and self.absolute(other).exists():
+            temp_path.unlink(missing_ok=True)
+            return other
         self._install(temp_path, self.absolute(relpath), durable=durable)
         return relpath
 

@@ -283,7 +283,8 @@ CREATE TABLE pending (                 -- v2: items that failed, to retry
 );
 ```
 
-Schema migrations are versioned (`PRAGMA user_version`); v2 adds `pending`.
+Schema migrations are versioned (`PRAGMA user_version`); v2 adds `pending`,
+v3 indexes `items.path` (the purge checks whether another item shares a file).
 
 Commit discipline: a type's `sync_state.state` is only advanced after every
 item from that `/changes` response (or listing) is durably written or
@@ -518,17 +519,22 @@ Exit codes: `0` success, `1` completed with item errors, `2` fatal
   which the error surfaces). Waits are bounded per attempt, attempts by
   `max_attempts`.
 - Blob downloads are not retried by `jmaplib`, so `stamina` wraps them with
-  the same settings (transport errors, 429, 5xx; `Retry-After` is not
-  available on that path). A retry restarts the download from scratch and
-  discards the partial temp file. Each attempt also has a stall deadline (60 s plus
-  size at 32 KiB/s, extended per chunk) so a trickling stream is abandoned and retried.
+  the same settings (transport errors, 429, 5xx). A `Retry-After` is waited
+  exactly, as for API calls; one longer than `max_wait_seconds` ends the
+  download as a per-item error, retried next run. A retry restarts the
+  download from scratch and discards the partial temp file. Each attempt also
+  has a stall deadline (60 s plus size at 32 KiB/s, extended per chunk) so a
+  trickling stream is abandoned and retried.
 - Blob downloads stream to disk (`retry.download_blob_to`): the response is
   read chunk by chunk through `client.http` (same auth) from the URL built
   with `download_url`, into a temp file named `.dl-*.tmp` next to its final
   location (same filesystem). The sha256 of the uncompressed bytes is
   computed incrementally and, with `compress = "zstd"`, zstd compresses on
-  the fly. `Store.put_blob_file` renames it into the content-addressed path
-  or deletes it if the object already exists. Mail defers durability: before
+  the fly. `Store.put_blob_file` renames it into the content-addressed path,
+  replacing a file already there (one left by a crash before its fsync may be
+  damaged, and the bytes are the same otherwise); it deletes the temp file
+  only when the object exists in the other compression variant. Mail defers
+  durability: before
   each `state.db` commit, `Store.sync_files` fsyncs the batch's files and each
   touched directory once (in a thread), so no item is recorded before its file
   is durable. Memory per download is a few chunks, whatever the

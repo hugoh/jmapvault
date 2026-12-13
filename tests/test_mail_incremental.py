@@ -53,6 +53,19 @@ async def test_second_run_without_changes_fetches_nothing_and_keeps_state(server
     assert (stats.new, stats.updated, stats.deleted) == (0, 0, 0)
 
 
+async def test_a_lost_mailboxes_file_is_written_again(server, destination):
+    server.add_email("A1", RAW_1)
+    profile = make_profile(destination)
+    await backup(profile)
+    mailboxes = destination / encode_component("A1") / "mail" / "mailboxes.json"
+    mailboxes.unlink()
+
+    report = await backup(profile)
+
+    assert report.exit_code == 0
+    assert {m["id"] for m in json.loads(mailboxes.read_text())} == {"inbox", "archive"}
+
+
 async def test_new_mail_is_downloaded_incrementally(server, destination):
     server.add_email("A1", RAW_1)
     profile = make_profile(destination)

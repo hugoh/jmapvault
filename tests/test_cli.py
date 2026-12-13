@@ -605,6 +605,24 @@ def test_backup_all_profiles_fatal_in_one_does_not_stop_others(
     assert len(list((destination / "^a1" / "mail" / "objects").rglob("*.eml"))) == 1
 
 
+def test_backup_all_profiles_newer_state_db_does_not_stop_others(
+    configured, tmp_path, destination, server
+):
+    add_second_profile(configured, tmp_path, name="a")
+    server.add_email("A1", RAW_1)
+    newer = state_db_path(tmp_path / "backup-a")
+    newer.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(newer)
+    connection.execute("PRAGMA user_version = 99")
+    connection.close()
+
+    result = invoke(configured, "backup", "--all-profiles", "--progress", "none")
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "upgrade jmapvault" in result.output
+    assert len(list((destination / "^a1" / "mail" / "objects").rglob("*.eml"))) == 1
+
+
 def test_backup_all_profiles_exit_code_is_the_maximum(configured, tmp_path, server):
     add_second_profile(configured, tmp_path, name="a")
     bad = server.add_email("A1", RAW_1)

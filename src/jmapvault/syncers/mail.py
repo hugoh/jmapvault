@@ -27,7 +27,7 @@ from jmapvault.syncers.exclusions import (
     summary_parts,
     summary_prefix,
 )
-from jmapvault.syncers.retire import expired_tombstones
+from jmapvault.syncers.retire import expired_tombstones, purge_expired
 
 EMAIL_STATE = "Email"
 MAILBOX_STATE = "Mailbox"
@@ -181,7 +181,10 @@ class MailSyncer:
 
     async def _plan_mailboxes(self, ctx: SyncContext, plan: MailPlan) -> None:
         since = ctx.state.get_sync_state(ctx.account_id, MAILBOX_STATE)
-        if since is None:
+        index = ctx.store.absolute(
+            ctx.store.container_index_path(ctx.account_id, "mail", "mailboxes")
+        )
+        if since is None or not index.exists():
             return
         try:
             changes = await collect_changes(
@@ -263,7 +266,7 @@ class MailSyncer:
         ):
             self._write_index(ctx)
         if ctx.profile.allow_delete:
-            self._purge_expired(ctx)
+            purge_expired(ctx, EMAIL_STATE)
 
     async def _missing_bytes(self, ctx: SyncContext, email_ids: list[str]) -> int | None:
         if not email_ids:
@@ -282,15 +285,6 @@ class MailSyncer:
             reraise_if_authentication_failure(error)
             return None
         return total
-
-    def _purge_expired(self, ctx: SyncContext) -> None:
-        for item in expired_tombstones(ctx, EMAIL_STATE):
-            with ctx.state.transaction():
-                if not ctx.state.is_path_shared(
-                    item.account_id, item.data_type, item.item_id, item.path
-                ):
-                    ctx.store.delete_file(item.path)
-                ctx.state.purge_item(item.account_id, item.data_type, item.item_id)
 
     async def _refresh_batch(
         self, ctx: SyncContext, email_ids: list[str], outcome: ItemOutcome
