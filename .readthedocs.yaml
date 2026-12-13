@@ -13,6 +13,11 @@ python:
       groups:
         - docs
 
-mkdocs:
-  configuration: mkdocs.yml
-  fail_on_warning: true
+  jobs:
+    build:
+      html:
+        - uv run --group docs zensical build --clean
+    post_build:
+      # Copy the built site into the directory Read the Docs publishes.
+      - mkdir -p $READTHEDOCS_OUTPUT/html/
+      - cp --recursive site/* $READTHEDOCS_OUTPUT/html/

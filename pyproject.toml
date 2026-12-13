@@ -59,7 +59,7 @@ dev = [
   "zstandard>=0.26.0",
 ]
 docs = [
-  "mkdocs<2",
+  "zensical>=0.1.6",
 ]
 
 [build-system]
