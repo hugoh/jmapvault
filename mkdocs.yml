@@ -3,7 +3,7 @@ site_url: !ENV READTHEDOCS_CANONICAL_URL
 repo_url: https://github.com/hugoh/jmapvault
 theme: readthedocs
 nav:
-  - Home: README.md
+  - Home: index.md
   - Configuration: configuration.md
   - Authentication: authentication.md
   - Exclusions: exclusions.md
@@ -12,3 +12,6 @@ nav:
   - Storage: storage.md
 validation:
   anchors: warn
+markdown_extensions:
+  - admonition
+  - def_list
