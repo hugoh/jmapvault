@@ -10,3 +10,5 @@ nav:
   - Exporting: exporting.md
   - Operations: operations.md
   - Storage: storage.md
+validation:
+  anchors: warn
