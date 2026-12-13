@@ -170,8 +170,8 @@ simple to reason about and to restore.
 ```
 
 All writes go to a temp file in the same directory, `fsync`, then `rename`.
-A real (non-dry) run first deletes `.dl-*.tmp` files an interrupted run left
-behind, once it holds the lock.
+A real (non-dry) run first deletes the `.*.tmp` files an interrupted run left
+behind (downloads and atomic writes alike), once it holds the lock.
 
 Every JMAP id used as a path component (account, address book, calendar,
 object and script ids) is encoded so that two ids differing only in case
@@ -544,8 +544,9 @@ Exit codes: `0` success, `1` completed with item errors, `2` fatal
   is durable. Memory per download is a few chunks, whatever the
   message size. A stream over 2 GiB is aborted as a per-item error, never
   retried. Temp files left by a crash are reported by `verify` as stale
-  temp files. Sieve scripts use the same path, fsync each file
-  (off the event loop) and replace their file atomically.
+  temp files until the next run deletes them. Sieve scripts use the same
+  path, fsync each file (off the event loop) and replace their file
+  atomically.
 - Exhausted retries become a per-item or per-type error, never a crash.
 - Errors are also logged at WARNING with `account`, `data_type`, `item_id`.
 - Per-item failures (bad blob, malformed object, a failed `/get` batch) are

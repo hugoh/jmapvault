@@ -329,11 +329,21 @@ async def test_failed_download_leaves_no_temp_files_and_zstd_streams(server, des
     assert object_files(destination)[0].name.endswith(".eml.zst")
 
 
-async def test_leftover_download_temp_files_are_removed_at_the_start_of_a_run(server, destination):
+@pytest.mark.parametrize(
+    "leftover",
+    [
+        "^a1/mail/.dl-crashed.tmp",
+        "^a1/mail/.index.jsonl.abc123.tmp",
+        "^a1/contacts/^b1/.^c1.json.abc123.tmp",
+        "^a1/sieve/.s1.sieve.abc123.tmp",
+    ],
+)
+async def test_leftover_temp_files_are_removed_at_the_start_of_a_run(server, destination, leftover):
     server.add_email("A1", RAW_1)
     profile = make_profile(destination)
     await backup(profile)
-    stale = destination / "^a1" / "mail" / ".dl-crashed.tmp"
+    stale = destination / leftover
+    stale.parent.mkdir(parents=True, exist_ok=True)
     stale.write_bytes(b"partial")
 
     await backup(profile)

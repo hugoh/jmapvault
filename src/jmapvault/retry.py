@@ -30,12 +30,6 @@ STALL_GRACE_SECONDS = 60.0
 MIN_BYTES_PER_SECOND = 32 * 1024
 
 
-def remove_stale_downloads(destination: Path) -> None:
-    """Delete temp files an interrupted run left behind; the run lock must be held."""
-    for stale in destination.glob(f"*/*/{TEMP_PREFIX}*{TEMP_SUFFIX}"):
-        stale.unlink(missing_ok=True)
-
-
 class JitteredRetryPolicy(RetryPolicy):
     """jmaplib's policy with the exponential delay spread over its upper half.
 

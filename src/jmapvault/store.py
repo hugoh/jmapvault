@@ -133,6 +133,17 @@ def atomic_write_jsonl(path: Path, rows: Iterable[Any]) -> None:
             handle.write((json.dumps(row, sort_keys=True, ensure_ascii=False) + "\n").encode())
 
 
+def remove_stale_temp_files(destination: Path) -> None:
+    """Delete temp files an interrupted run left behind; the run lock must be held.
+
+    They sit next to their final file: downloads and account-level files two levels
+    down, contacts and events three. Mail objects never get a temp file of their own.
+    """
+    for pattern in (f"*/*/.*{TEMP_SUFFIX}", f"*/*/*/.*{TEMP_SUFFIX}"):
+        for stale in destination.glob(pattern):
+            stale.unlink(missing_ok=True)
+
+
 class Store:
     """Filesystem layout under a backup destination; all returned paths are relative to it."""
 
