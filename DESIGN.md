@@ -216,8 +216,12 @@ only in the JSON.
 
 Calendars (beta, draft-ietf-jmap-calendars, JSCalendar) follow the same
 scheme as contacts, through a shared `ObjectSyncer` base
-(`syncers/objects.py`): `CalendarEvent` objects in `Calendar` containers, JSON
-at `<account>/calendars/<calendarId>/<eventId>.json`, `calendars.json` for the
+(`syncers/objects.py`). Mail, contacts and calendars share one planner,
+`PlannedSyncer` (`syncers/planning.py`): listing, `/changes`, resync,
+pending retries and container-list changes are decided there, and each
+syncer only says when a stored item is present. Calendars: `CalendarEvent`
+objects in `Calendar` containers, JSON at
+`<account>/calendars/<calendarId>/<eventId>.json`, `calendars.json` for the
 container list, `meta.calendarIds`, and the `.ics` next to the JSON when
 `calendars.exports` contains `ics`. Events are listed with `CalendarEvent/query`
 without `expandRecurrences` and stored as the server returns them: a recurring
