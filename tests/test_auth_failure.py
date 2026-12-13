@@ -5,9 +5,10 @@ import pytest
 import respx
 
 from jmapvault.credentials import build_auth
-from jmapvault.engine import NullReporter, run_backup
+from jmapvault.engine import run_backup
 from jmapvault.exit_codes import ExitCode
 from jmapvault.lock import run_lock
+from jmapvault.progress import QuietReporter
 from jmapvault.session import connect
 from jmapvault.state import StateDB, state_db_path
 from tests.mail_helpers import RAW_1, RAW_2, RAW_3, backup, make_profile
@@ -111,7 +112,7 @@ async def test_refused_oauth_refresh_mid_run_ends_the_run_fatally(
     client = await connect(profile, build_auth(profile))
     async with client:
         report = await run_backup(
-            profile, client, only=None, dry_run=False, reporter=NullReporter()
+            profile, client, only=None, dry_run=False, reporter=QuietReporter()
         )
 
     assert_run_ended_fatally(report, destination, expected_message="the OAuth token was refused")
