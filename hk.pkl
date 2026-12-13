@@ -13,7 +13,7 @@ local linters = new Mapping<String, Step> {
     }
     ["lychee"] = (Builtins.lychee) {
         glob = "**/*.md"
-        check = "lychee --no-progress --include-fragments {{files}}"
+        check = "mise run links-check {{files}}"
         profiles = List("ci")
     }
     ["docs-build"] {
