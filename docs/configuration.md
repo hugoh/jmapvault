@@ -3,7 +3,7 @@
 Config file: the path in `JMAPVAULT_CONFIG` or `--config`, otherwise
 `config.toml` in the user config directory (`~/.config/jmapvault/` on Linux,
 `~/Library/Application Support/jmapvault/` on macOS). Unknown keys are
-rejected. See [examples/config.toml](../examples/config.toml).
+rejected. See [examples/config.toml](https://github.com/hugoh/jmapvault/blob/main/examples/config.toml).
 
 Each profile is a table `[profiles.<name>]`.
 

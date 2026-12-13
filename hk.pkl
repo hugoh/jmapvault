@@ -11,6 +11,15 @@ local linters = new Mapping<String, Step> {
         check = "uv run pytest"
         profiles = List("ci")
     }
+    ["lychee"] = (Builtins.lychee) {
+        glob = "**/*.md"
+        check = "mise run links-check {{files}}"
+        profiles = List("ci")
+    }
+    ["docs-build"] {
+        check = "mise run docs-build"
+        profiles = List("ci")
+    }
     ["package-check"] {
         check = "mise run package-check"
         profiles = List("ci")

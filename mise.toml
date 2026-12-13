@@ -18,6 +18,15 @@ ty = "1.2.0"
 description = "Run the test suite"
 run = "uv run pytest"
 
+[tasks.docs-build]
+description = "Build the documentation site, failing on warnings"
+run = "uv run --group docs mkdocs build --strict"
+
+[tasks.links-check]
+description = "Check the links in the given Markdown files"
+tools = { lychee = "0.24.2" }
+run = "lychee --no-progress --include-fragments"
+
 [tasks.package-check]
 description = "Build the sdist and wheel, validate the metadata and install the wheel in a clean env"
 run = """
