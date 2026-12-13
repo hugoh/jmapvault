@@ -25,9 +25,9 @@ or `pipx install jmapvault`. Python 3.12 or later is required.
 
 ## Documentation
 
-The documentation is at <https://jmapvault.larve.net/>. Start with the
-[quick start](https://jmapvault.larve.net/en/latest/#quick-start), which
-sets up a profile and runs a first backup in a few commands.
+The documentation is at <https://jmapvault.larve.net/>. Its home page has a
+quick start that sets up a profile and runs a first backup in a few
+commands.
 
 Release notes are on the [releases page](https://github.com/hugoh/jmapvault/releases).
 

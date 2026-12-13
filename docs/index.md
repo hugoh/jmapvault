@@ -33,37 +33,44 @@ Global options (`--config`, `--profile`, `--verbose`, `--log-format`) go
 before the subcommand. `--profile` can be left out when the config holds a
 single profile.
 
-1. Create a profile. Here the secret is stored in the system keyring (you are
-   prompted for it):
+**1. Create a profile.** Here the secret is stored in the system keyring (you
+are prompted for it):
 
-        jmapvault --profile personal init \
-          --server https://mail.example.com \
-          --user alice@example.com \
-          --destination /srv/backup/mail-alice \
-          --store-in-keyring
+```sh
+jmapvault --profile personal init \
+  --server https://mail.example.com \
+  --user alice@example.com \
+  --destination /srv/backup/mail-alice \
+  --store-in-keyring
+```
 
-    `--server` can be omitted to discover the server from the user's domain.
-    To read the secret from a password manager instead, or to use OAuth2, see
-    [Authentication](authentication.md).
+`--server` can be omitted to discover the server from the user's domain. To
+read the secret from a password manager instead, or to use OAuth2, see
+[Authentication](authentication.md).
 
-2. Check the credentials and see what the server offers:
+**2. Check the credentials and see what the server offers.** `containers`
+lists the mailboxes, address books and calendars and which ones are backed
+up; see [Exclusions](exclusions.md) to leave some out.
 
-        jmapvault --profile personal auth test
-        jmapvault --profile personal discover
-        jmapvault --profile personal containers
+```sh
+jmapvault --profile personal auth test
+jmapvault --profile personal discover
+jmapvault --profile personal containers
+```
 
-    `containers` lists the mailboxes, address books and calendars and which
-    ones are backed up; see [Exclusions](exclusions.md) to leave some out.
+**3. Preview the first run, then run it.** `--dry-run` writes nothing.
 
-3. Preview the first run (writes nothing), then run it:
+```sh
+jmapvault --profile personal backup --dry-run
+jmapvault --profile personal backup
+```
 
-        jmapvault --profile personal backup --dry-run
-        jmapvault --profile personal backup
+**4. Inspect and check the result**, offline:
 
-4. Inspect and check the result, offline:
-
-        jmapvault --profile personal status
-        jmapvault --profile personal verify --deep
+```sh
+jmapvault --profile personal status
+jmapvault --profile personal verify --deep
+```
 
 Then [schedule it and pair it with restic or borg](operations.md).
 
@@ -88,7 +95,8 @@ from the backup, without contacting the server; see [Exporting](exporting.md).
 :   Where the config file lives, profiles, and every key.
 
 [Authentication](authentication.md)
-:   Where the secret comes from: environment variables, a password command, the keyring, or OAuth2.
+:   Where the secret comes from: environment variables, a password command,
+    the keyring, or OAuth2.
 
 [Exclusions](exclusions.md)
 :   Leaving mailboxes, address books and calendars out of the backup.
@@ -107,5 +115,6 @@ from the backup, without contacting the server; see [Exporting](exporting.md).
 
 - Source and issues: [github.com/hugoh/jmapvault](https://github.com/hugoh/jmapvault)
 - [Release notes](https://github.com/hugoh/jmapvault/releases)
-- Design decisions, for contributors: [DESIGN.md](https://github.com/hugoh/jmapvault/blob/main/DESIGN.md)
+- Design decisions, for contributors:
+  [DESIGN.md](https://github.com/hugoh/jmapvault/blob/main/DESIGN.md)
 - License: AGPL-3.0
