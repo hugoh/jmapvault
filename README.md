@@ -66,7 +66,7 @@ before the subcommand.
    `jmapvault --profile personal discover` (`--json` for machine output).
    `jmapvault --profile personal containers` lists the mailboxes, address
    books and calendars, and which ones are backed up (see
-   [Exclusions](https://github.com/hugoh/jmapvault/blob/main/docs/exclusions.md)).
+   [Exclusions](https://jmapvault.larve.net/en/latest/exclusions/)).
 
 4. Preview the first run, which writes nothing (the plan goes to stdout, logs
    to stderr): `jmapvault --profile personal backup --dry-run`
@@ -78,12 +78,12 @@ before the subcommand.
 7. Check the files against the state database, offline:
    `jmapvault --profile personal verify --deep`
 
-8. Export to Maildir or mbox when needed (see [Exporting](https://github.com/hugoh/jmapvault/blob/main/docs/exporting.md)):
+8. Export to Maildir or mbox when needed (see [Exporting](https://jmapvault.larve.net/en/latest/exporting/)):
    `jmapvault --profile personal export mail --format maildir --output DIR`
 
 `--profile` can be left out when the config holds a single profile. Other
 credential sources, including OAuth2, are in
-[Authentication](https://github.com/hugoh/jmapvault/blob/main/docs/authentication.md).
+[Authentication](https://jmapvault.larve.net/en/latest/authentication/).
 
 ## What is backed up
 
@@ -105,13 +105,15 @@ matching JMAP capability. `discover` shows which ones it does.
 
 ## Documentation
 
-- [Configuration](https://github.com/hugoh/jmapvault/blob/main/docs/configuration.md): config file location and every key
-- [Authentication](https://github.com/hugoh/jmapvault/blob/main/docs/authentication.md): passwords, tokens, the keyring and OAuth2
-- [Exclusions](https://github.com/hugoh/jmapvault/blob/main/docs/exclusions.md): leaving mailboxes, address books and calendars out
-- [Exporting](https://github.com/hugoh/jmapvault/blob/main/docs/exporting.md): Maildir, mbox, vCard and iCalendar from the backup
-- [Operations](https://github.com/hugoh/jmapvault/blob/main/docs/operations.md): running and scheduling backups, restic and
+Read it at <https://jmapvault.larve.net/>.
+
+- [Configuration](https://jmapvault.larve.net/en/latest/configuration/): config file location and every key
+- [Authentication](https://jmapvault.larve.net/en/latest/authentication/): passwords, tokens, the keyring and OAuth2
+- [Exclusions](https://jmapvault.larve.net/en/latest/exclusions/): leaving mailboxes, address books and calendars out
+- [Exporting](https://jmapvault.larve.net/en/latest/exporting/): Maildir, mbox, vCard and iCalendar from the backup
+- [Operations](https://jmapvault.larve.net/en/latest/operations/): running and scheduling backups, restic and
   borg, exit codes, logging
-- [Storage](https://github.com/hugoh/jmapvault/blob/main/docs/storage.md): on-disk layout, incremental runs and deletions
+- [Storage](https://jmapvault.larve.net/en/latest/storage/): on-disk layout, incremental runs and deletions
 - [Release notes](https://github.com/hugoh/jmapvault/releases)
 
 ## Development

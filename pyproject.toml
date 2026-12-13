@@ -35,6 +35,7 @@ dependencies = [
 dynamic = ["version"]
 
 [project.urls]
+Documentation = "https://jmapvault.larve.net/"
 Homepage = "https://github.com/hugoh/jmapvault"
 Issues = "https://github.com/hugoh/jmapvault/issues"
 Releases = "https://github.com/hugoh/jmapvault/releases"
