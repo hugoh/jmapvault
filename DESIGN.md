@@ -191,7 +191,10 @@ encoded form. Mail object paths use lowercase SHA-256 hex and are unaffected.
 - Identical messages across accounts dedup naturally.
 - `index.jsonl` (id, sha256, mailboxIds, keywords, receivedAt, size, subject,
   from) is a human/grep-friendly mirror of the state DB, rewritten atomically
-  at the end of each run, so the backup is usable without our tool.
+  at the end of a run that changed mail, so the backup is usable without our
+  tool. The run's final transaction sets a `_mail_index_stale` bookkeeping row
+  in `sync_state`, deleted once the index is written, so an index an
+  interrupted run left behind is rewritten by the next run.
 - Optional per-file zstd. Leave off when the directory is backed up by
   restic/borg (they compress, and uncompressed files dedup better).
 - Maildir/mbox are generated from the store on demand by the `export mail`

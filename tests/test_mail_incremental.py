@@ -4,6 +4,7 @@ import pytest
 
 from jmapvault.state import StateDB, state_db_path
 from jmapvault.store import encode_component
+from jmapvault.syncers.mail import MailSyncer
 from tests.mail_helpers import (
     RAW_1,
     RAW_2,
@@ -64,6 +65,29 @@ async def test_a_lost_mailboxes_file_is_written_again(server, destination):
 
     assert report.exit_code == 0
     assert {m["id"] for m in json.loads(mailboxes.read_text())} == {"inbox", "archive"}
+
+
+async def test_an_index_left_stale_by_an_interrupted_run_is_rewritten_next_run(
+    server, destination, monkeypatch
+):
+    first = server.add_email("A1", RAW_1)
+    profile = make_profile(destination)
+    await backup(profile)
+    second = server.add_email("A1", RAW_2)
+    write_index = MailSyncer._write_index
+
+    def interrupted(self, ctx):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(MailSyncer, "_write_index", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        await backup(profile)
+    monkeypatch.setattr(MailSyncer, "_write_index", write_index)
+
+    report = await backup(profile)
+
+    assert report.exit_code == 0
+    assert [row["id"] for row in index_rows(destination)] == [first.id, second.id]
 
 
 async def test_new_mail_is_downloaded_incrementally(server, destination):

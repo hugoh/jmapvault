@@ -249,6 +249,12 @@ class StateDB:
             (account_id, data_type, state, self._now()),
         )
 
+    def delete_sync_state(self, account_id: str, data_type: str) -> None:
+        self._connection.execute(
+            "DELETE FROM sync_state WHERE account_id = ? AND data_type = ?",
+            (account_id, data_type),
+        )
+
     def list_sync_states(self) -> list[SyncStateRow]:
         """JMAP sync states; bookkeeping rows (data type starting with ``_``) are left out."""
         rows = self._connection.execute(

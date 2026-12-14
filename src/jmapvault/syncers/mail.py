@@ -28,6 +28,7 @@ from jmapvault.syncers.retire import purge_expired
 
 EMAIL_STATE = "Email"
 MAILBOX_STATE = "Mailbox"
+INDEX_STALE = "_mail_index_stale"
 COMMIT_EVERY = 100
 EMAIL_PROPERTIES = [
     "id",
@@ -119,7 +120,6 @@ class MailSyncer(PlannedSyncer):
                 await self._refresh_batch(ctx, plan.refresh_ids[start : start + page_size], outcome)
         finally:
             ctx.reporter.finish(self.data_type)
-        removed = 0
         with ctx.state.transaction():
             ctx.stats.deleted += ctx.state.tombstone_items(
                 ctx.account_id, EMAIL_STATE, [*plan.destroyed_ids, *sorted(outcome.gone)]
@@ -131,12 +131,14 @@ class MailSyncer(PlannedSyncer):
             if mailbox_state:
                 ctx.state.set_sync_state(ctx.account_id, MAILBOX_STATE, mailbox_state)
             record_exclusions(ctx, MAIL_KIND, exclusions, settled=plan.state is not None)
+            if not plan.is_noop or removed:
+                ctx.state.set_sync_state(ctx.account_id, INDEX_STALE, "true")
         if (
-            not plan.is_noop
-            or removed
+            ctx.state.get_sync_state(ctx.account_id, INDEX_STALE)
             or not ctx.store.absolute(ctx.store.mail_index_path(ctx.account_id)).exists()
         ):
             self._write_index(ctx)
+            ctx.state.delete_sync_state(ctx.account_id, INDEX_STALE)
         if ctx.profile.allow_delete:
             purge_expired(ctx, EMAIL_STATE)
 
