@@ -1,7 +1,6 @@
 [project]
 site_name = "jmapvault"
-# Zensical has no environment interpolation; keep in sync with the Read the Docs canonical URL.
-site_url = "https://jmapvault.readthedocs.io/en/latest/"
+site_url = "https://jmapvault.larve.net/"
 repo_url = "https://github.com/hugoh/jmapvault"
 nav = [
   { "Home" = "index.md" },
