@@ -5,7 +5,10 @@ variable (`JMAPVAULT_TOKEN` when `auth = "bearer"`), then `password_command`,
 then the keyring. Secrets are never written to the backup directory.
 
 `init --store-in-keyring` stores the secret in the system keyring (service
-`jmapvault`, username = `user`). To store or replace it later, run
+`jmapvault`, username `<user>@<server host>`, or just `<user>` when the
+profile has no `server`), so the same login on two servers keeps two
+secrets. Secrets stored under the bare `user` by earlier versions are still
+read. To store or replace it later, run
 `jmapvault --profile personal auth set` (prompts, hidden) or pipe it in with
 `--stdin`. `jmapvault --profile personal auth test` checks the credentials.
 
@@ -23,7 +26,7 @@ jmapvault --profile personal auth logout   # deletes the stored token
 enter the code; nothing needs to run a browser on the backup host). With
 `flow = "browser"` it opens a browser and listens for the redirect on
 127.0.0.1 (PKCE). The access token, refresh token and expiry are stored as
-JSON in the keyring (service `jmapvault-oauth`, username = `user`), and a
+JSON in the keyring (service `jmapvault-oauth`, same username as above), and a
 refreshed token is written back automatically. Tokens are never printed or
 written to the backup directory. `auth set` does not apply to OAuth2
 profiles. If the refresh token is revoked or expires, the run exits 2 and

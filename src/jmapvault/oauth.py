@@ -35,7 +35,7 @@ def login_oauth(profile: ProfileConfig, say: Say) -> None:
                 token = _device_flow(client, scope, say)
             else:
                 token = _browser_flow(client, scope, say)
-            KeyringTokenStore(profile.user).write(
+            KeyringTokenStore(profile).write(
                 StoredGrant(client.client_id, _issuer_of(metadata), token)
             )
     except JMAPError as error:

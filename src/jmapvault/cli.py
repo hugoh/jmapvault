@@ -513,7 +513,7 @@ def auth_logout(ctx: typer.Context) -> None:
     try:
         name, profile = select_profile(load_config(options.config_path), options.profile_name)
         _require_oauth2(name, profile)
-        removed = KeyringTokenStore(profile.user).delete()
+        removed = KeyringTokenStore(profile).delete()
     except JmapvaultError as error:
         raise _fail(str(error)) from error
     typer.echo(

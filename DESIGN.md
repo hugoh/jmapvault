@@ -105,14 +105,17 @@ in [docs/configuration.md](docs/configuration.md), with a commented example in
 
 Credential resolution order: `JMAPVAULT_PASSWORD` / `JMAPVAULT_TOKEN` env var →
 `password_command` → keyring. Secrets are never written to the backup
-directory or logs.
+directory or logs. Keyring entries are named `<user>@<server host>`
+(`credentials.keyring_username`), or `<user>` without a `server`, so one
+login on two servers keeps two secrets; an entry under the bare `user`, as
+earlier versions wrote, is still read, and `auth logout` deletes both.
 
 OAuth2: `auth login` discovers the authorization server (RFC 9728 protected
 resource metadata, then RFC 8414) unless `oauth.issuer` is set, registers a
 public client dynamically (RFC 7591) unless `oauth.client_id` is set, then
 runs the device flow (default; headless friendly) or the browser PKCE flow
 with a 127.0.0.1 loopback redirect. The grant is one JSON value in the
-keyring (service `jmapvault-oauth`, username = `user`): `client_id`, `issuer`
+keyring (service `jmapvault-oauth`, same entry name): `client_id`, `issuer`
 and the token (access, refresh, expiry, scope). `build_auth` returns jmaplib's
 `OAuth2Auth` with a refresh callable and a keyring-backed `TokenStore`, so a
 refreshed (possibly rotated) token is persisted before it is used. With no
@@ -475,8 +478,8 @@ jmapvault export calendars [--format ics] --output DIR [--account ID] [--force]
 - Global options go before the subcommand. `--profile` selects the profile
   and may be omitted when the config holds a single one.
 - `auth set` prompts for the secret (hidden, with confirmation), or reads it
-  from stdin with `--stdin`, stores it in the keyring for the profile's
-  `user` and sets `credential = "keyring"`. The secret is never echoed.
+  from stdin with `--stdin`, stores it in the keyring under the profile's
+  entry name and sets `credential = "keyring"`. The secret is never echoed.
 - `backup --all-profiles` runs every profile in turn, sorted by name, each
   with its own lock and state, and prints a header and summary per profile.
   A fatal error in one profile does not stop the others. The exit code is
