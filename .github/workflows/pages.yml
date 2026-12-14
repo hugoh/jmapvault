@@ -1,0 +1,23 @@
+---
+name: pages
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-caller-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  pages:
+    uses: hugoh/gh-workflows/.github/workflows/pages.yml@b6de28b251bf293079c8ca2da5937070fd4e5dd7 # v1.44.0
+    permissions:
+      contents: read
+      pages: write
+      id-token: write

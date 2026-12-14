@@ -18,9 +18,9 @@ ty = "1.2.0"
 description = "Run the test suite"
 run = "uv run pytest"
 
-[tasks.docs-build]
+[tasks.pages-build]
 description = "Build the documentation site"
-run = "uv run --group docs zensical build --clean"
+run = "uv run --group docs zensical build --clean --strict"
 
 [tasks.links-check]
 description = "Check the links in the given Markdown files"
