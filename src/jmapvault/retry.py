@@ -14,27 +14,20 @@ from jmap.aio import AsyncJMAPClient
 from jmap.blobs import download_url
 from jmap.core.errors import AuthenticationError, RequestError, TransportError
 from jmap.core.ids import Id
-from jmap.core.retry import RetryPolicy
+from jmap.core.retry import RetryPolicy, parse_retry_after
 
 from jmapvault.config import RetriesConfig
 from jmapvault.errors import JmapvaultError
-from jmapvault.store import require_zstandard
+from jmapvault.store import TEMP_SUFFIX, require_zstandard
 
 RATE_LIMITED = 429
 UNAUTHORIZED = 401
 MAX_BLOB_BYTES = 2 * 1024**3
 ERROR_BODY_LIMIT = 512
 TEMP_PREFIX = ".dl-"
-TEMP_SUFFIX = ".tmp"
 SERVER_ERROR = 500
 STALL_GRACE_SECONDS = 60.0
 MIN_BYTES_PER_SECOND = 32 * 1024
-
-
-def remove_stale_downloads(destination: Path) -> None:
-    """Delete temp files an interrupted run left behind; the run lock must be held."""
-    for stale in destination.glob(f"*/*/{TEMP_PREFIX}*{TEMP_SUFFIX}"):
-        stale.unlink(missing_ok=True)
 
 
 class JitteredRetryPolicy(RetryPolicy):
@@ -67,6 +60,19 @@ def is_transient(error: BaseException) -> bool:
         and error.status is not None
         and (error.status == RATE_LIMITED or error.status >= SERVER_ERROR)
     )
+
+
+def _download_backoff(max_wait_seconds: float):
+    """Stamina hook: the server's ``Retry-After`` when given, refused beyond ``max_wait``."""
+
+    def hook(error: BaseException) -> bool | float:
+        if not is_transient(error):
+            return False
+        if not isinstance(error, RequestError) or error.retry_after is None:
+            return True
+        return error.retry_after if error.retry_after <= max_wait_seconds else False
+
+    return hook
 
 
 class BlobTooLargeError(JmapvaultError):
@@ -116,7 +122,7 @@ async def download_blob_to(
 
 def _blob_attempts(retries: RetriesConfig):
     return stamina.retry_context(
-        on=is_transient,
+        on=_download_backoff(retries.max_wait_seconds),
         attempts=retries.max_attempts,
         timeout=None,
         wait_initial=retries.initial_backoff_seconds,
@@ -201,4 +207,5 @@ async def _refusal(response: httpx.Response) -> JMAPError:
         status=status,
         title=f"HTTP {status}",
         detail=body[:ERROR_BODY_LIMIT].decode("utf-8", "replace") or None,
+        retry_after=parse_retry_after(response.headers),
     )

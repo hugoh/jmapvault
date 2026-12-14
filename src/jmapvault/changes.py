@@ -49,11 +49,6 @@ class ChangeSet:
     def is_empty(self) -> bool:
         return not (self.created or self.updated or self.destroyed)
 
-    def summary(self) -> str:
-        return (
-            f"{len(self.created)} new, {len(self.updated)} updated, {len(self.destroyed)} deleted"
-        )
-
 
 async def collect_changes(
     client: AsyncJMAPClient,

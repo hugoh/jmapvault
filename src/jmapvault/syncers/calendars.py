@@ -19,9 +19,6 @@ class CalendarsSyncer(ObjectSyncer):
 
     data_type = "calendars"
     capabilities = ("urn:ietf:params:jmap:calendars",)
-    object_type = EVENT_STATE
-    container_type = CALENDAR_STATE
-    container_ids_key = "calendarIds"
     container_index_name = "calendars"
     export_suffix = ".ics"
     kind = ContainerKind(

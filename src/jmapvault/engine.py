@@ -15,10 +15,9 @@ from jmapvault.config import ProfileConfig
 from jmapvault.errors import AuthenticationFailed, authentication_failure
 from jmapvault.exit_codes import ExitCode
 from jmapvault.lock import run_lock
-from jmapvault.retry import remove_stale_downloads
 from jmapvault.runreport import ErrorEntry, RunReport, TypeStats, write_run_report
 from jmapvault.state import IN_MEMORY, StateDB, state_db_path, utc_now
-from jmapvault.store import Store
+from jmapvault.store import Store, remove_stale_temp_files
 
 logger = logging.getLogger(__name__)
 
@@ -31,20 +30,6 @@ class Reporter(Protocol):
     def finish(self, data_type: str) -> None: ...
 
     def log(self, message: str) -> None: ...
-
-
-class NullReporter:
-    def start(self, data_type: str, total: int | None, total_bytes: int | None = None) -> None:
-        pass
-
-    def advance(self, data_type: str, n: int = 1, bytes: int = 0) -> None:
-        pass
-
-    def finish(self, data_type: str) -> None:
-        pass
-
-    def log(self, message: str) -> None:
-        pass
 
 
 class _AccountReporter:
@@ -144,7 +129,6 @@ async def run_backup(
     only: set[str] | None,
     dry_run: bool,
     reporter: Reporter,
-    syncers: Mapping[str, Syncer] | None = None,
 ) -> RunReport:
     """Run every configured, requested and advertised data type for the chosen accounts.
 
@@ -152,16 +136,15 @@ async def run_backup(
     existing state.db read-only (immutable) and falls back to an in-memory database
     when there is none, so ``plan()`` still sees "nothing synced yet".
     """
-    if syncers is None:
-        from jmapvault.syncers import default_syncers
+    from jmapvault.syncers import default_syncers
 
-        syncers = default_syncers()
+    syncers = default_syncers()
     destination = profile.destination
     if dry_run:
         with _dry_run_state(destination) as state:
             return await _execute(profile, client, state, only, True, reporter, syncers)
     with run_lock(destination), StateDB(state_db_path(destination)) as state:
-        remove_stale_downloads(destination)
+        remove_stale_temp_files(destination)
         run_id = state.begin_run(dry_run=False)
         try:
             report = await _execute(profile, client, state, only, False, reporter, syncers)

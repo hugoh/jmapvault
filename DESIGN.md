@@ -105,14 +105,17 @@ in [docs/configuration.md](docs/configuration.md), with a commented example in
 
 Credential resolution order: `JMAPVAULT_PASSWORD` / `JMAPVAULT_TOKEN` env var →
 `password_command` → keyring. Secrets are never written to the backup
-directory or logs.
+directory or logs. Keyring entries are named `<user>@<server host>`
+(`credentials.keyring_username`), or `<user>` without a `server`, so one
+login on two servers keeps two secrets; an entry under the bare `user`, as
+earlier versions wrote, is still read, and `auth logout` deletes both.
 
 OAuth2: `auth login` discovers the authorization server (RFC 9728 protected
 resource metadata, then RFC 8414) unless `oauth.issuer` is set, registers a
 public client dynamically (RFC 7591) unless `oauth.client_id` is set, then
 runs the device flow (default; headless friendly) or the browser PKCE flow
 with a 127.0.0.1 loopback redirect. The grant is one JSON value in the
-keyring (service `jmapvault-oauth`, username = `user`): `client_id`, `issuer`
+keyring (service `jmapvault-oauth`, same entry name): `client_id`, `issuer`
 and the token (access, refresh, expiry, scope). `build_auth` returns jmaplib's
 `OAuth2Auth` with a refresh callable and a keyring-backed `TokenStore`, so a
 refreshed (possibly rotated) token is persisted before it is used. With no
@@ -170,8 +173,8 @@ simple to reason about and to restore.
 ```
 
 All writes go to a temp file in the same directory, `fsync`, then `rename`.
-A real (non-dry) run first deletes `.dl-*.tmp` files an interrupted run left
-behind, once it holds the lock.
+A real (non-dry) run first deletes the `.*.tmp` files an interrupted run left
+behind (downloads and atomic writes alike), once it holds the lock.
 
 Every JMAP id used as a path component (account, address book, calendar,
 object and script ids) is encoded so that two ids differing only in case
@@ -191,7 +194,10 @@ encoded form. Mail object paths use lowercase SHA-256 hex and are unaffected.
 - Identical messages across accounts dedup naturally.
 - `index.jsonl` (id, sha256, mailboxIds, keywords, receivedAt, size, subject,
   from) is a human/grep-friendly mirror of the state DB, rewritten atomically
-  at the end of each run, so the backup is usable without our tool.
+  at the end of a run that changed mail, so the backup is usable without our
+  tool. The run's final transaction sets a `_mail_index_stale` bookkeeping row
+  in `sync_state`, deleted once the index is written, so an index an
+  interrupted run left behind is rewritten by the next run.
 - Optional per-file zstd. Leave off when the directory is backed up by
   restic/borg (they compress, and uncompressed files dedup better).
 - Maildir/mbox are generated from the store on demand by the `export mail`
@@ -216,8 +222,12 @@ only in the JSON.
 
 Calendars (beta, draft-ietf-jmap-calendars, JSCalendar) follow the same
 scheme as contacts, through a shared `ObjectSyncer` base
-(`syncers/objects.py`): `CalendarEvent` objects in `Calendar` containers, JSON
-at `<account>/calendars/<calendarId>/<eventId>.json`, `calendars.json` for the
+(`syncers/objects.py`). Mail, contacts and calendars share one planner,
+`PlannedSyncer` (`syncers/planning.py`): listing, `/changes`, resync,
+pending retries and container-list changes are decided there, and each
+syncer only says when a stored item is present. Calendars: `CalendarEvent`
+objects in `Calendar` containers, JSON at
+`<account>/calendars/<calendarId>/<eventId>.json`, `calendars.json` for the
 container list, `meta.calendarIds`, and the `.ics` next to the JSON when
 `calendars.exports` contains `ics`. Events are listed with `CalendarEvent/query`
 without `expandRecurrences` and stored as the server returns them: a recurring
@@ -283,7 +293,8 @@ CREATE TABLE pending (                 -- v2: items that failed, to retry
 );
 ```
 
-Schema migrations are versioned (`PRAGMA user_version`); v2 adds `pending`.
+Schema migrations are versioned (`PRAGMA user_version`); v2 adds `pending`,
+v3 indexes `items.path` (the purge checks whether another item shares a file).
 
 Commit discipline: a type's `sync_state.state` is only advanced after every
 item from that `/changes` response (or listing) is durably written or
@@ -467,8 +478,8 @@ jmapvault export calendars [--format ics] --output DIR [--account ID] [--force]
 - Global options go before the subcommand. `--profile` selects the profile
   and may be omitted when the config holds a single one.
 - `auth set` prompts for the secret (hidden, with confirmation), or reads it
-  from stdin with `--stdin`, stores it in the keyring for the profile's
-  `user` and sets `credential = "keyring"`. The secret is never echoed.
+  from stdin with `--stdin`, stores it in the keyring under the profile's
+  entry name and sets `credential = "keyring"`. The secret is never echoed.
 - `backup --all-profiles` runs every profile in turn, sorted by name, each
   with its own lock and state, and prints a header and summary per profile.
   A fatal error in one profile does not stop the others. The exit code is
@@ -518,24 +529,30 @@ Exit codes: `0` success, `1` completed with item errors, `2` fatal
   which the error surfaces). Waits are bounded per attempt, attempts by
   `max_attempts`.
 - Blob downloads are not retried by `jmaplib`, so `stamina` wraps them with
-  the same settings (transport errors, 429, 5xx; `Retry-After` is not
-  available on that path). A retry restarts the download from scratch and
-  discards the partial temp file. Each attempt also has a stall deadline (60 s plus
-  size at 32 KiB/s, extended per chunk) so a trickling stream is abandoned and retried.
+  the same settings (transport errors, 429, 5xx). A `Retry-After` is waited
+  exactly, as for API calls; one longer than `max_wait_seconds` ends the
+  download as a per-item error, retried next run. A retry restarts the
+  download from scratch and discards the partial temp file. Each attempt also
+  has a stall deadline (60 s plus size at 32 KiB/s, extended per chunk) so a
+  trickling stream is abandoned and retried.
 - Blob downloads stream to disk (`retry.download_blob_to`): the response is
   read chunk by chunk through `client.http` (same auth) from the URL built
   with `download_url`, into a temp file named `.dl-*.tmp` next to its final
   location (same filesystem). The sha256 of the uncompressed bytes is
   computed incrementally and, with `compress = "zstd"`, zstd compresses on
-  the fly. `Store.put_blob_file` renames it into the content-addressed path
-  or deletes it if the object already exists. Mail defers durability: before
+  the fly. `Store.put_blob_file` renames it into the content-addressed path,
+  replacing a file already there (one left by a crash before its fsync may be
+  damaged, and the bytes are the same otherwise); it deletes the temp file
+  only when the object exists in the other compression variant. Mail defers
+  durability: before
   each `state.db` commit, `Store.sync_files` fsyncs the batch's files and each
   touched directory once (in a thread), so no item is recorded before its file
   is durable. Memory per download is a few chunks, whatever the
   message size. A stream over 2 GiB is aborted as a per-item error, never
   retried. Temp files left by a crash are reported by `verify` as stale
-  temp files. Sieve scripts use the same path, fsync each file
-  (off the event loop) and replace their file atomically.
+  temp files until the next run deletes them. Sieve scripts use the same
+  path, fsync each file (off the event loop) and replace their file
+  atomically.
 - Exhausted retries become a per-item or per-type error, never a crash.
 - Errors are also logged at WARNING with `account`, `data_type`, `item_id`.
 - Per-item failures (bad blob, malformed object, a failed `/get` batch) are

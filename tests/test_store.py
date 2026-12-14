@@ -35,21 +35,20 @@ def test_put_blob_file_moves_into_content_addressed_location(tmp_path: Path):
     assert not temp.exists()
 
 
-def test_put_blob_file_is_idempotent_and_discards_the_temp_file(tmp_path: Path):
+def test_put_blob_file_replaces_a_damaged_file_left_by_a_crash(tmp_path: Path):
     vault = Store(tmp_path)
-    data = b"same"
+    data = b"Subject: hi\r\n\r\nbody"
     digest = hashlib.sha256(data).hexdigest()
-    first = vault.put_blob_file(
-        "a1", temp_file(vault.temp_dir("a1", "mail"), data), digest, compressed=False
-    )
-    mtime = (tmp_path / first).stat().st_mtime_ns
+    torn = tmp_path / vault.mail_object_path("a1", digest, compressed=False)
+    torn.parent.mkdir(parents=True)
+    torn.write_bytes(b"")
     temp = temp_file(vault.temp_dir("a1", "mail"), data)
 
-    second = vault.put_blob_file("a1", temp, digest, compressed=False)
+    relpath = vault.put_blob_file("a1", temp, digest, compressed=False)
 
-    assert second == first
+    assert (tmp_path / relpath) == torn
+    assert torn.read_bytes() == data
     assert not temp.exists()
-    assert (tmp_path / first).stat().st_mtime_ns == mtime
 
 
 def test_put_blob_file_reuses_the_other_compression_variant(tmp_path: Path):

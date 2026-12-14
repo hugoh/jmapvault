@@ -3,6 +3,7 @@ import os
 import shlex
 import subprocess
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 import httpx
 import keyring
@@ -28,6 +29,21 @@ TOKEN_ENV_VAR = "JMAPVAULT_TOKEN"
 PASSWORD_COMMAND_TIMEOUT_SECONDS = 60
 
 
+def keyring_username(profile: ProfileConfig) -> str:
+    """The keyring entry for a profile: the user, plus the server host when one is set.
+
+    The same login on two servers then keeps two secrets. Entries written under the
+    bare user by earlier versions are still read (see ``_keyring_names``).
+    """
+    if not profile.server:
+        return profile.user
+    return f"{profile.user}@{urlsplit(profile.server).netloc or profile.server}"
+
+
+def _keyring_names(profile: ProfileConfig) -> list[str]:
+    return list(dict.fromkeys([keyring_username(profile), profile.user]))
+
+
 def resolve_secret(profile: ProfileConfig) -> str:
     env_var = TOKEN_ENV_VAR if profile.auth == "bearer" else PASSWORD_ENV_VAR
     secret = os.environ.get(env_var)
@@ -35,7 +51,7 @@ def resolve_secret(profile: ProfileConfig) -> str:
         return secret
     if profile.password_command:
         return _run_password_command(profile.password_command)
-    secret = _read_keyring(profile.user)
+    secret = _read_keyring(profile)
     if secret:
         return secret
     raise CredentialError(
@@ -46,7 +62,7 @@ def resolve_secret(profile: ProfileConfig) -> str:
 
 def store_secret(profile: ProfileConfig, secret: str) -> None:
     try:
-        keyring.set_password(KEYRING_SERVICE, profile.user, secret)
+        keyring.set_password(KEYRING_SERVICE, keyring_username(profile), secret)
     except KeyringError as error:
         raise CredentialError(f"cannot store the secret in the keyring: {error}") from error
 
@@ -59,12 +75,20 @@ class StoredGrant:
 
 
 class KeyringTokenStore:
-    def __init__(self, user: str) -> None:
-        self._user = user
+    def __init__(self, profile: ProfileConfig) -> None:
+        self._user = profile.user
+        self._names = _keyring_names(profile)
 
     def load(self) -> StoredGrant | None:
         try:
-            raw = keyring.get_password(OAUTH_KEYRING_SERVICE, self._user)
+            raw = next(
+                (
+                    found
+                    for name in self._names
+                    if (found := keyring.get_password(OAUTH_KEYRING_SERVICE, name)) is not None
+                ),
+                None,
+            )
         except KeyringError as error:
             raise CredentialError(
                 f"cannot read the OAuth token from the keyring: {error}"
@@ -96,7 +120,7 @@ class KeyringTokenStore:
             },
         }
         try:
-            keyring.set_password(OAUTH_KEYRING_SERVICE, self._user, json.dumps(record))
+            keyring.set_password(OAUTH_KEYRING_SERVICE, self._names[0], json.dumps(record))
         except KeyringError as error:
             raise CredentialError(
                 f"cannot store the OAuth token in the keyring: {error}"
@@ -109,19 +133,23 @@ class KeyringTokenStore:
         self.write(StoredGrant(grant.client_id, grant.issuer, token))
 
     def delete(self) -> bool:
-        if self.load() is None:
-            return False
-        try:
-            keyring.delete_password(OAUTH_KEYRING_SERVICE, self._user)
-        except PasswordDeleteError:
-            return False
-        except KeyringError as error:
-            raise CredentialError(f"cannot delete the OAuth token: {error}") from error
-        return True
+        """Delete the token under every name it may be stored as; whether any was."""
+        removed = False
+        for name in self._names:
+            try:
+                if keyring.get_password(OAUTH_KEYRING_SERVICE, name) is None:
+                    continue
+                keyring.delete_password(OAUTH_KEYRING_SERVICE, name)
+            except PasswordDeleteError:
+                continue
+            except KeyringError as error:
+                raise CredentialError(f"cannot delete the OAuth token: {error}") from error
+            removed = True
+        return removed
 
 
 def _build_oauth2_auth(profile: ProfileConfig) -> OAuth2Auth:
-    store = KeyringTokenStore(profile.user)
+    store = KeyringTokenStore(profile)
     grant = store.load()
     if grant is None:
         raise CredentialError(f"no OAuth token stored for {profile.user}; {LOGIN_HINT}")
@@ -180,8 +208,12 @@ def _reason(error: Exception) -> str:
     return str(error)
 
 
-def _read_keyring(user: str) -> str | None:
-    try:
-        return keyring.get_password(KEYRING_SERVICE, user)
-    except KeyringError:
-        return None
+def _read_keyring(profile: ProfileConfig) -> str | None:
+    for name in _keyring_names(profile):
+        try:
+            secret = keyring.get_password(KEYRING_SERVICE, name)
+        except KeyringError:
+            return None
+        if secret:
+            return secret
+    return None

@@ -30,8 +30,12 @@ def expired_tombstones(ctx: SyncContext, data_type: str) -> list[Item]:
 
 
 def purge_expired(ctx: SyncContext, data_type: str) -> None:
-    for item in expired_tombstones(ctx, data_type):
-        with ctx.state.transaction():
+    """Delete expired tombstones and their files, keeping files another item points at."""
+    with ctx.state.transaction():
+        for item in expired_tombstones(ctx, data_type):
             for relpath in item_files(item):
-                ctx.store.delete_file(relpath)
+                if not ctx.state.is_path_shared(
+                    item.account_id, item.data_type, item.item_id, relpath
+                ):
+                    ctx.store.delete_file(relpath)
             ctx.state.purge_item(item.account_id, item.data_type, item.item_id)

@@ -4,7 +4,8 @@ from pathlib import Path
 import httpx
 
 from jmapvault.config import ProfileConfig
-from jmapvault.engine import NullReporter, run_backup
+from jmapvault.engine import run_backup
+from jmapvault.progress import QuietReporter
 from jmapvault.session import connect
 from jmapvault.store import Store, encode_component, require_zstandard
 from tests.fake_jmap import BASE
@@ -49,7 +50,7 @@ async def backup(profile: ProfileConfig, *, only=None, dry_run=False, reporter=N
     client = await connect(profile, httpx.BasicAuth("alice@example.com", "pw"))
     async with client:
         return await run_backup(
-            profile, client, only=only, dry_run=dry_run, reporter=reporter or NullReporter()
+            profile, client, only=only, dry_run=dry_run, reporter=reporter or QuietReporter()
         )
 
 

@@ -9,6 +9,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Self
 
+from jmapvault.errors import ConfigError
 from jmapvault.meta import META_DIR
 from jmapvault.store import ensure_private_dir
 
@@ -96,8 +97,12 @@ CREATE TABLE pending (
     )
 
 
+def _migrate_v3(connection: sqlite3.Connection) -> None:
+    connection.execute("CREATE INDEX items_path ON items (path)")
+
+
 PENDING_SCHEMA_VERSION = 2
-MIGRATIONS: list[Migration] = [_migrate_v1, _migrate_v2]
+MIGRATIONS: list[Migration] = [_migrate_v1, _migrate_v2, _migrate_v3]
 
 
 @dataclass(frozen=True)
@@ -207,7 +212,7 @@ class StateDB:
     def _migrate(self) -> None:
         current = self.schema_version
         if current > len(MIGRATIONS):
-            raise RuntimeError(
+            raise ConfigError(
                 f"state database schema v{current} is newer than this jmapvault "
                 f"(supports v{len(MIGRATIONS)}); upgrade jmapvault"
             )
@@ -242,6 +247,12 @@ class StateDB:
             "VALUES (?, ?, ?, ?) ON CONFLICT (account_id, data_type) "
             "DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at",
             (account_id, data_type, state, self._now()),
+        )
+
+    def delete_sync_state(self, account_id: str, data_type: str) -> None:
+        self._connection.execute(
+            "DELETE FROM sync_state WHERE account_id = ? AND data_type = ?",
+            (account_id, data_type),
         )
 
     def list_sync_states(self) -> list[SyncStateRow]:

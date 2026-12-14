@@ -19,10 +19,10 @@ from jmapvault.export.containers import ContainerTree
 from jmapvault.ical import PRODID, jscalendar_to_ics
 from jmapvault.state import Item
 from jmapvault.store import atomic_write_bytes
+from jmapvault.syncers.calendars import EVENT_STATE
+from jmapvault.syncers.contacts import CARD_STATE
 from jmapvault.vcard import jscontact_to_vcard
 
-CONTACT_CARD = "ContactCard"
-CALENDAR_EVENT = "CalendarEvent"
 VCF_NAME = "contacts.vcf"
 VTIMEZONE = "VTIMEZONE"
 
@@ -31,8 +31,8 @@ def export_contacts(
     destination: Path, output: Path, *, account: str | None = None, force: bool = False
 ) -> ExportResult:
     items = read_items(destination)
-    account_id = choose_account(items, CONTACT_CARD, account)
-    cards = _live(items, account_id, CONTACT_CARD)
+    account_id = choose_account(items, CARD_STATE, account)
+    cards = _live(items, account_id, CARD_STATE)
     prepare_output(output, destination, force=force)
     result = ExportResult(containers=1)
     chunks: list[bytes] = []
@@ -55,8 +55,8 @@ def export_calendars(
     destination: Path, output: Path, *, account: str | None = None, force: bool = False
 ) -> ExportResult:
     items = read_items(destination)
-    account_id = choose_account(items, CALENDAR_EVENT, account)
-    events = _live(items, account_id, CALENDAR_EVENT)
+    account_id = choose_account(items, EVENT_STATE, account)
+    events = _live(items, account_id, EVENT_STATE)
     referenced = {cid for item in events for cid in item.meta.get("calendarIds") or []}
     tree = ContainerTree(destination, account_id, "calendars", "calendars", referenced)
     prepare_output(output, destination, force=force)

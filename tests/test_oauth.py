@@ -22,6 +22,7 @@ runner = CliRunner()
 
 USER = "alice@example.com"
 SERVER = "https://mail.example.com"
+KEY = f"{USER}@mail.example.com"
 ISSUER = "https://auth.example.com"
 TOKEN_URL = f"{ISSUER}/oauth/token"
 DEVICE_URL = f"{ISSUER}/oauth/device"
@@ -80,10 +81,10 @@ def mock_discovery():
 
 
 def stored(fake_keyring) -> dict:
-    return json.loads(fake_keyring.get_password(OAUTH_KEYRING_SERVICE, USER))
+    return json.loads(fake_keyring.get_password(OAUTH_KEYRING_SERVICE, KEY))
 
 
-def store_record(fake_keyring, *, expires_at, refresh="refresh-1", access="access-1"):
+def store_record(fake_keyring, *, expires_at, refresh="refresh-1", access="access-1", key=KEY):
     record = {
         "client_id": "cid",
         "issuer": ISSUER,
@@ -94,7 +95,7 @@ def store_record(fake_keyring, *, expires_at, refresh="refresh-1", access="acces
             "scope": None,
         },
     }
-    fake_keyring.set_password(OAUTH_KEYRING_SERVICE, USER, json.dumps(record))
+    fake_keyring.set_password(OAUTH_KEYRING_SERVICE, key, json.dumps(record))
 
 
 @pytest.fixture(autouse=True)
@@ -225,7 +226,7 @@ def test_login_denied_by_the_user_fails_and_stores_nothing(config_path, fake_key
 
     assert result.exit_code == ExitCode.FATAL
     assert "access_denied" in result.output
-    assert fake_keyring.get_password(OAUTH_KEYRING_SERVICE, USER) is None
+    assert fake_keyring.get_password(OAUTH_KEYRING_SERVICE, KEY) is None
 
 
 def test_login_on_a_basic_profile_is_refused(tmp_path):
@@ -243,7 +244,7 @@ def test_auth_set_on_an_oauth2_profile_points_to_login(config_path, fake_keyring
 
     assert result.exit_code == ExitCode.FATAL
     assert "jmapvault auth login" in result.output
-    assert fake_keyring.get_password("jmapvault", USER) is None
+    assert fake_keyring.get_password("jmapvault", KEY) is None
 
 
 def test_logout_deletes_the_stored_token(config_path, fake_keyring):
@@ -252,7 +253,7 @@ def test_logout_deletes_the_stored_token(config_path, fake_keyring):
     result = invoke(config_path, "auth", "logout")
 
     assert result.exit_code == ExitCode.OK, result.output
-    assert fake_keyring.get_password(OAUTH_KEYRING_SERVICE, USER) is None
+    assert fake_keyring.get_password(OAUTH_KEYRING_SERVICE, KEY) is None
 
 
 def test_logout_without_a_token_is_not_an_error(config_path):
@@ -279,7 +280,7 @@ def test_build_auth_returns_oauth2_auth_with_the_stored_token(fake_keyring):
 
 
 def test_malformed_stored_token_says_to_log_in(fake_keyring):
-    fake_keyring.set_password(OAUTH_KEYRING_SERVICE, USER, "not json")
+    fake_keyring.set_password(OAUTH_KEYRING_SERVICE, KEY, "not json")
 
     with pytest.raises(CredentialError, match="jmapvault auth login"):
         build_auth(make_profile())
@@ -347,10 +348,29 @@ def test_auth_test_uses_the_refreshed_bearer_token(config_path, fake_keyring):
 
 def test_token_store_save_keeps_client_and_issuer(fake_keyring):
     store_record(fake_keyring, expires_at=1.0)
-    store = KeyringTokenStore(USER)
+    store = KeyringTokenStore(make_profile())
 
     store.save(OAuth2Token("new", refresh_token="r", expires_at=5.0))
 
     record = stored(fake_keyring)
     assert record["token"]["access_token"] == "new"
     assert (record["client_id"], record["issuer"]) == ("cid", ISSUER)
+
+
+def test_a_token_stored_under_the_bare_user_is_still_used(fake_keyring):
+    store_record(fake_keyring, expires_at=time.time() + 3600, key=USER)
+
+    auth = build_auth(make_profile())
+
+    request = httpx.Request("GET", SERVER)
+    next(auth.auth_flow(request))
+    assert request.headers["Authorization"] == "Bearer access-1"
+
+
+def test_logout_also_deletes_a_token_stored_under_the_bare_user(config_path, fake_keyring):
+    store_record(fake_keyring, expires_at=time.time() + 3600, key=USER)
+
+    result = invoke(config_path, "auth", "logout")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert fake_keyring.get_password(OAUTH_KEYRING_SERVICE, USER) is None

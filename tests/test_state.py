@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 
+from jmapvault.errors import ConfigError
 from jmapvault.state import MIGRATIONS, StateDB
 
 
@@ -64,7 +65,7 @@ def test_refuses_newer_schema(tmp_path: Path):
     connection = sqlite3.connect(path)
     connection.execute("PRAGMA user_version = 99")
     connection.close()
-    with pytest.raises(RuntimeError, match="newer"):
+    with pytest.raises(ConfigError, match="newer"):
         StateDB(path)
 
 
@@ -201,6 +202,21 @@ def test_path_is_shared_while_any_other_item_keeps_it_even_a_tombstone(tmp_path:
         assert db.is_path_shared("a1", "Email", "e1", "a1/mail/x.eml")
         db.purge_item("a1", "Email", "e2")
         assert not db.is_path_shared("a1", "Email", "e1", "a1/mail/x.eml")
+
+
+def test_shared_path_lookup_uses_an_index_not_a_table_scan(tmp_path: Path):
+    path = tmp_path / "state.db"
+    with StateDB(path):
+        pass
+    connection = sqlite3.connect(path)
+    plan = connection.execute(
+        "EXPLAIN QUERY PLAN SELECT 1 FROM items WHERE path = ? "
+        "AND NOT (account_id = ? AND data_type = ? AND item_id = ?) LIMIT 1",
+        ("p", "a", "t", "i"),
+    ).fetchall()
+    connection.close()
+
+    assert any("items_path" in row[-1] for row in plan)
 
 
 def test_read_only_sees_committed_data_still_in_the_wal(tmp_path):

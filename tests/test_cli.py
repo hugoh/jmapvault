@@ -135,7 +135,7 @@ def test_init_stores_secret_in_keyring(config_path, destination, fake_keyring):
     )
 
     assert result.exit_code == ExitCode.OK, result.output
-    assert fake_keyring.get_password("jmapvault", "alice@example.com") == "s3cret"
+    assert fake_keyring.get_password("jmapvault", "alice@example.com@mail.example.com") == "s3cret"
     assert "s3cret" not in result.output
     assert "s3cret" not in config_path.read_text()
     profile = tomllib.loads(config_path.read_text())["profiles"]["p"]
@@ -501,7 +501,7 @@ def test_auth_set_stores_prompted_secret_in_keyring(config_path, destination, fa
     result = invoke(config_path, "--profile", "p", "auth", "set", input="s3cret\ns3cret\n")
 
     assert result.exit_code == ExitCode.OK, result.output
-    assert fake_keyring.get_password("jmapvault", "alice@example.com") == "s3cret"
+    assert fake_keyring.get_password("jmapvault", "alice@example.com@mail.example.com") == "s3cret"
     assert "s3cret" not in result.output
     profile = tomllib.loads(config_path.read_text())["profiles"]["p"]
     assert profile["credential"] == "keyring"
@@ -513,7 +513,7 @@ def test_auth_set_rejects_mismatched_confirmation(config_path, destination, fake
     result = invoke(config_path, "--profile", "p", "auth", "set", input="a\nb\na\nb\na\nb\n")
 
     assert result.exit_code != ExitCode.OK
-    assert fake_keyring.get_password("jmapvault", "alice@example.com") is None
+    assert fake_keyring.get_password("jmapvault", "alice@example.com@mail.example.com") is None
 
 
 def test_auth_set_stdin_reads_the_secret_without_prompting(config_path, destination, fake_keyring):
@@ -522,7 +522,7 @@ def test_auth_set_stdin_reads_the_secret_without_prompting(config_path, destinat
     result = invoke(config_path, "--profile", "p", "auth", "set", "--stdin", input="piped\n")
 
     assert result.exit_code == ExitCode.OK, result.output
-    assert fake_keyring.get_password("jmapvault", "alice@example.com") == "piped"
+    assert fake_keyring.get_password("jmapvault", "alice@example.com@mail.example.com") == "piped"
     assert "piped" not in result.output
     assert "Secret:" not in result.output
 
@@ -533,7 +533,7 @@ def test_auth_set_stdin_rejects_empty_input(config_path, destination, fake_keyri
     result = invoke(config_path, "--profile", "p", "auth", "set", "--stdin", input="\n")
 
     assert result.exit_code == ExitCode.FATAL
-    assert fake_keyring.get_password("jmapvault", "alice@example.com") is None
+    assert fake_keyring.get_password("jmapvault", "alice@example.com@mail.example.com") is None
 
 
 def test_auth_set_keeps_other_profile_fields(config_path, destination):
@@ -602,6 +602,24 @@ def test_backup_all_profiles_fatal_in_one_does_not_stop_others(
 
     assert result.exit_code == ExitCode.FATAL
     assert "lock" in result.output
+    assert len(list((destination / "^a1" / "mail" / "objects").rglob("*.eml"))) == 1
+
+
+def test_backup_all_profiles_newer_state_db_does_not_stop_others(
+    configured, tmp_path, destination, server
+):
+    add_second_profile(configured, tmp_path, name="a")
+    server.add_email("A1", RAW_1)
+    newer = state_db_path(tmp_path / "backup-a")
+    newer.parent.mkdir(parents=True, exist_ok=True)
+    connection = sqlite3.connect(newer)
+    connection.execute("PRAGMA user_version = 99")
+    connection.close()
+
+    result = invoke(configured, "backup", "--all-profiles", "--progress", "none")
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "upgrade jmapvault" in result.output
     assert len(list((destination / "^a1" / "mail" / "objects").rglob("*.eml"))) == 1
 
 

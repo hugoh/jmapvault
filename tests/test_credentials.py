@@ -101,3 +101,19 @@ def test_bearer_profiles_build_bearer_auth(monkeypatch):
 
     assert isinstance(auth, BearerAuth)
     assert header_of(auth) == "Bearer tok"
+
+
+def test_the_same_login_on_two_servers_keeps_two_secrets(fake_keyring):
+    first = make_profile(server="https://mail.example.com")
+    second = make_profile(server="https://jmap.example.org/jmap/session")
+    store_secret(first, "one")
+    store_secret(second, "two")
+
+    assert (resolve_secret(first), resolve_secret(second)) == ("one", "two")
+    assert fake_keyring.get_password("jmapvault", "alice@example.com@mail.example.com") == "one"
+
+
+def test_a_secret_stored_under_the_bare_user_is_still_found(fake_keyring):
+    fake_keyring.set_password("jmapvault", "alice@example.com", "legacy")
+
+    assert resolve_secret(make_profile(server="https://mail.example.com")) == "legacy"

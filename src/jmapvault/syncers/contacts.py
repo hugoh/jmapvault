@@ -17,9 +17,6 @@ class ContactsSyncer(ObjectSyncer):
 
     data_type = "contacts"
     capabilities = ("urn:ietf:params:jmap:contacts",)
-    object_type = CARD_STATE
-    container_type = BOOK_STATE
-    container_ids_key = "addressBookIds"
     container_index_name = "addressbooks"
     export_suffix = ".vcf"
     kind = ContainerKind(

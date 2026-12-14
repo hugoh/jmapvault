@@ -10,6 +10,8 @@ from typing import Any, BinaryIO
 from jmapvault.errors import JmapvaultError
 
 TRASH_DIR = ".trash"
+TEMP_SUFFIX = ".tmp"
+ZSTD_SUFFIX = ".zst"
 _SAFE_COMPONENT = re.compile(r"[A-Za-z0-9_-]+")
 _SAFE_NAME = re.compile(r"[A-Za-z0-9_.-]+")
 
@@ -81,7 +83,7 @@ def _fsync_directory(directory: Path) -> None:
 @contextmanager
 def _atomic_file(path: Path, *, mode: int | None = None) -> Generator[BinaryIO]:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    fd, temp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=TEMP_SUFFIX)
     try:
         with os.fdopen(fd, "wb") as handle:
             yield handle
@@ -131,6 +133,17 @@ def atomic_write_jsonl(path: Path, rows: Iterable[Any]) -> None:
             handle.write((json.dumps(row, sort_keys=True, ensure_ascii=False) + "\n").encode())
 
 
+def remove_stale_temp_files(destination: Path) -> None:
+    """Delete temp files an interrupted run left behind; the run lock must be held.
+
+    They sit next to their final file: downloads and account-level files two levels
+    down, contacts and events three. Mail objects never get a temp file of their own.
+    """
+    for pattern in (f"*/*/.*{TEMP_SUFFIX}", f"*/*/*/.*{TEMP_SUFFIX}"):
+        for stale in destination.glob(pattern):
+            stale.unlink(missing_ok=True)
+
+
 class Store:
     """Filesystem layout under a backup destination; all returned paths are relative to it."""
 
@@ -143,7 +156,7 @@ class Store:
     def mail_object_path(self, account_id: str, sha256: str, *, compressed: bool) -> str:
         account = encode_component(account_id)
         digest = validate_component(sha256)
-        suffix = ".eml.zst" if compressed else ".eml"
+        suffix = f".eml{ZSTD_SUFFIX}" if compressed else ".eml"
         return f"{account}/mail/objects/{digest[:2]}/{digest[2:4]}/{digest}{suffix}"
 
     def container_index_path(self, account_id: str, area: str, name: str) -> str:
@@ -194,15 +207,15 @@ class Store:
         """Move a fully written temp file to its content-addressed name.
 
         With ``durable=False`` the caller must call ``sync_files`` on the result before
-        recording it anywhere. When the object already exists (compressed or not) the
-        temp file is discarded.
+        recording it anywhere. A file already at the same path is replaced, since one
+        left by a crash before its fsync may be damaged; when only the other
+        compression variant exists, it is kept and the temp file is discarded.
         """
-        for variant in (False, True):
-            existing = self.mail_object_path(account_id, sha256, compressed=variant)
-            if self.absolute(existing).exists():
-                temp_path.unlink(missing_ok=True)
-                return existing
         relpath = self.mail_object_path(account_id, sha256, compressed=compressed)
+        other = self.mail_object_path(account_id, sha256, compressed=not compressed)
+        if not self.absolute(relpath).exists() and self.absolute(other).exists():
+            temp_path.unlink(missing_ok=True)
+            return other
         self._install(temp_path, self.absolute(relpath), durable=durable)
         return relpath
 
