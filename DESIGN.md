@@ -561,7 +561,8 @@ Exit codes: `0` success, `1` completed with item errors, `2` fatal
 - `jmaplib` refuses a whole `/get` response when one object holds invalid JSON
   text (an unpaired surrogate in a subject). `consistency.fetch_objects`
   splits such a batch in halves until the bad object is alone, so only that
-  one goes to `pending`. Other errors fail the batch as a whole.
+  one goes to `pending`. Other errors fail the batch as a whole. Requested ids
+  the server returns neither in `list` nor in `notFound` also go to `pending`.
 - Per-type failures (`/changes` or `/query` method error) stop that type,
   not the run, and leave its state unchanged.
 - Authentication failures are fatal. A 401 on an API call or blob download

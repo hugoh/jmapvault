@@ -169,7 +169,17 @@ async def fetch_objects(
         )
     not_found = list(response.not_found or [])
     outcome.gone.update(not_found)
-    return Fetched(list(response.items), not_found)
+    items = list(response.items)
+    answered = {*not_found, *(item.id for item in items)}
+    ignored = [item_id for item_id in item_ids if item_id not in answered]
+    if ignored:
+        outcome.fail_batch(
+            ctx,
+            ignored,
+            f"{object_type}/get returned {len(ignored)} requested id(s) neither in list "
+            "nor in notFound",
+        )
+    return Fetched(items, not_found, failed=len(ignored))
 
 
 @dataclass

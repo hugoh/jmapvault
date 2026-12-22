@@ -49,3 +49,25 @@ async def test_one_malformed_contact_does_not_block_its_batch(pim, destination):
 
     assert report.exit_code == 1
     assert stored_ids(destination, "ContactCard") == (good, {bad})
+
+
+async def test_ids_the_server_ignores_are_kept_pending(server, destination, monkeypatch):
+    kept = server.add_email("A1", RAW_1)
+    ignored = server.add_email("A1", RAW_2)
+    complete = server._email_get
+
+    def incomplete(account, arguments):
+        result = complete(account, arguments)
+        result["list"] = [wire for wire in result["list"] if wire["id"] != ignored.id]
+        return result
+
+    monkeypatch.setattr(server, "_email_get", incomplete)
+    report = await backup(make_profile(destination))
+
+    assert report.exit_code == 1
+    assert "neither in list nor in notFound" in report.errors[0].message
+    assert stored_ids(destination, "Email") == ({kept.id}, {ignored.id})
+
+    monkeypatch.setattr(server, "_email_get", complete)
+    assert (await backup(make_profile(destination))).exit_code == 0
+    assert stored_ids(destination, "Email") == ({kept.id, ignored.id}, set())
