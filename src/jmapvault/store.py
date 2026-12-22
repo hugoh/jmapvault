@@ -260,12 +260,15 @@ class Store:
         if target.parent.exists():
             _fsync_directory(target.parent)
 
+    def trash_path(self, relpath: str) -> str:
+        account, *rest = self._checked_parts(relpath)
+        return "/".join([account, TRASH_DIR, *rest])
+
     def move_to_trash(self, relpath: str) -> str | None:
-        parts = self._checked_parts(relpath)
+        trashed = self.trash_path(relpath)
         source = self.absolute(relpath)
         if not source.exists():
             return None
-        trashed = "/".join([parts[0], TRASH_DIR, *parts[1:]])
         target = self.absolute(trashed)
         target.parent.mkdir(parents=True, exist_ok=True)
         os.replace(source, target)

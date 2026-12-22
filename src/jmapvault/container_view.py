@@ -2,6 +2,7 @@ from rich.console import Console
 from rich.table import Table
 
 from jmapvault.container_report import ContainerReport, TypeContainers
+from jmapvault.tables import add_plain_row
 
 # title, column, item noun; mailboxes also show a role and an email count
 LABELS = {
@@ -25,7 +26,8 @@ def _render_type(section: TypeContainers, console: Console) -> None:
         table = Table(*columns, title=f"{title} of {account.account_id}" if several else title)
         for row in account.containers:
             counts = [row.role or "-", "-" if row.total is None else str(row.total)]
-            table.add_row(
+            add_plain_row(
+                table,
                 row.path,
                 *(counts if mail else []),
                 "yes" if row.backed_up else "no",

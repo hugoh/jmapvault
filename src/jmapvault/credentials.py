@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import shlex
 import subprocess
@@ -11,18 +12,23 @@ from jmap import JMAPError
 from jmap.auth import (
     BasicAuth,
     BearerAuth,
+    DiscoveryError,
     OAuth2Auth,
     OAuth2Token,
     OAuthClient,
     OAuthError,
 )
+from jmap.core.errors import TransportError
 from keyring.errors import KeyringError, PasswordDeleteError
 
 from jmapvault.config import ProfileConfig
 from jmapvault.errors import CredentialError
 
+logger = logging.getLogger(__name__)
+
 KEYRING_SERVICE = "jmapvault"
 OAUTH_KEYRING_SERVICE = "jmapvault-oauth"
+TEMPORARY_OAUTH_ERRORS = frozenset({"server_error", "temporarily_unavailable"})
 LOGIN_HINT = "run `jmapvault auth login`"
 PASSWORD_ENV_VAR = "JMAPVAULT_PASSWORD"
 TOKEN_ENV_VAR = "JMAPVAULT_TOKEN"
@@ -44,18 +50,27 @@ def _keyring_names(profile: ProfileConfig) -> list[str]:
     return list(dict.fromkeys([keyring_username(profile), profile.user]))
 
 
-def resolve_secret(profile: ProfileConfig) -> str:
+def resolve_secret(profile: ProfileConfig, *, use_env: bool = True) -> str:
+    """The profile's secret. ``use_env=False`` ignores the environment variable, which
+    belongs to one login and must not be sent to every server when several run."""
     env_var = TOKEN_ENV_VAR if profile.auth == "bearer" else PASSWORD_ENV_VAR
     secret = os.environ.get(env_var)
-    if secret:
+    if secret and use_env:
         return secret
+    if secret:
+        logger.warning(
+            "JMAPVAULT_PASSWORD and JMAPVAULT_TOKEN are ignored for %s: "
+            "they cannot be shared by several profiles",
+            profile.user,
+        )
     if profile.password_command:
         return _run_password_command(profile.password_command)
     secret = _read_keyring(profile)
     if secret:
         return secret
+    from_env = f"set {env_var}, " if use_env else ""
     raise CredentialError(
-        f"no credential found for {profile.user}: set {env_var}, configure "
+        f"no credential found for {profile.user}: {from_env}configure "
         "password_command, or run `jmapvault init --store-in-keyring`"
     )
 
@@ -157,6 +172,13 @@ def _build_oauth2_auth(profile: ProfileConfig) -> OAuth2Auth:
 
 
 def _refresher(grant: StoredGrant):
+    """The refresh callable for ``OAuth2Auth``, which runs it while sending a request.
+
+    A refused token is a ``CredentialError``, which ends the run. When the authorization
+    server cannot be reached or answers nonsense, the request was never sent: that is
+    reported as ``httpx.ConnectError`` so the caller's usual retries apply.
+    """
+
     def refresh(token: OAuth2Token) -> OAuth2Token:
         if token.refresh_token is None:
             raise CredentialError(f"the stored OAuth token cannot be refreshed; {LOGIN_HINT}")
@@ -165,19 +187,23 @@ def _refresher(grant: StoredGrant):
             with OAuthClient(metadata, client_id=grant.client_id) as client:
                 return client.refresh(token.refresh_token)
         except OAuthError as error:
+            if error.error in TEMPORARY_OAUTH_ERRORS:
+                raise httpx.ConnectError(f"cannot refresh the OAuth token: {error}") from error
             raise CredentialError(
                 f"the OAuth token was refused ({error.error}); {LOGIN_HINT}"
             ) from error
+        except (TransportError, DiscoveryError) as error:
+            raise httpx.ConnectError(f"cannot refresh the OAuth token: {error}") from error
         except JMAPError as error:
             raise CredentialError(f"cannot refresh the OAuth token: {error}") from error
 
     return refresh
 
 
-def build_auth(profile: ProfileConfig) -> httpx.Auth:
+def build_auth(profile: ProfileConfig, *, use_env: bool = True) -> httpx.Auth:
     if profile.auth == "oauth2":
         return _build_oauth2_auth(profile)
-    secret = resolve_secret(profile)
+    secret = resolve_secret(profile, use_env=use_env)
     if profile.auth == "bearer":
         return BearerAuth(secret)
     return BasicAuth(profile.user, secret)

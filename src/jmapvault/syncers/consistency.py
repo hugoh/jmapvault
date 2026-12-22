@@ -13,7 +13,11 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-from jmapvault.engine import SyncContext
+from jmap.core.errors import JMAPError
+from jmap.core.ijson import IJSONError, MalformedJSONError
+
+from jmapvault.engine import SyncContext, describe_error
+from jmapvault.errors import reraise_if_authentication_failure
 
 MAX_LISTING_ATTEMPTS = 3
 
@@ -117,6 +121,65 @@ async def confirm_gone(
         )
         gone.update(response.not_found or [])
     return gone
+
+
+@dataclass
+class Fetched:
+    """One ``/get`` batch: every requested id is in ``items``, ``not_found`` or ``failed``."""
+
+    items: list[Any] = field(default_factory=list)
+    not_found: list[str] = field(default_factory=list)
+    failed: int = 0
+
+
+async def fetch_objects(
+    ctx: SyncContext,
+    object_type: str,
+    item_ids: list[str],
+    outcome: "ItemOutcome",
+    properties: list[str] | None = None,
+) -> Fetched:
+    """``/get`` a batch, recording ``notFound`` ids and failures in ``outcome``.
+
+    jmaplib refuses a whole response when one object holds invalid JSON text (an
+    unpaired surrogate in a subject, say), so such a batch is split in halves until
+    the bad object is alone: only that one fails. Other errors fail the batch, since
+    repeating it in pieces would only multiply the requests.
+    """
+    arguments: dict[str, Any] = {"ids": item_ids}
+    if properties is not None:
+        arguments["properties"] = properties
+    try:
+        response = await ctx.client.call(f"{object_type}/get", arguments, account_id=ctx.account_id)
+    except JMAPError as error:
+        reraise_if_authentication_failure(error)
+        if not isinstance(error, IJSONError) or isinstance(error, MalformedJSONError):
+            outcome.fail_batch(ctx, item_ids, describe_error(error))
+            return Fetched(failed=len(item_ids))
+        if len(item_ids) == 1:
+            outcome.fail_item(ctx, item_ids[0], describe_error(error))
+            return Fetched(failed=1)
+        middle = len(item_ids) // 2
+        first = await fetch_objects(ctx, object_type, item_ids[:middle], outcome, properties)
+        second = await fetch_objects(ctx, object_type, item_ids[middle:], outcome, properties)
+        return Fetched(
+            [*first.items, *second.items],
+            [*first.not_found, *second.not_found],
+            first.failed + second.failed,
+        )
+    not_found = list(response.not_found or [])
+    outcome.gone.update(not_found)
+    items = list(response.items)
+    answered = {*not_found, *(item.id for item in items)}
+    ignored = [item_id for item_id in item_ids if item_id not in answered]
+    if ignored:
+        outcome.fail_batch(
+            ctx,
+            ignored,
+            f"{object_type}/get returned {len(ignored)} requested id(s) neither in list "
+            "nor in notFound",
+        )
+    return Fetched(items, not_found, failed=len(ignored))
 
 
 @dataclass

@@ -267,7 +267,12 @@ class FakeJMAPServer:
                     return self._unauthorized()
                 self.reject_after[name] -= 1
         responses = [self._dispatch(call) for call in body["methodCalls"]]
-        return httpx.Response(200, json={"methodResponses": responses, "sessionState": "s1"})
+        # json.dumps escapes non-ASCII, so tests can send unpaired surrogates.
+        return httpx.Response(
+            200,
+            content=json.dumps({"methodResponses": responses, "sessionState": "s1"}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
 
     def _dispatch(self, call: list[Any]) -> list[Any]:
         name, arguments, call_id = call

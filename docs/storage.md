@@ -44,8 +44,9 @@ happens next is up to two settings:
   `index.jsonl`.
 - `allow_delete = true`: after `delete_grace_days` (default 30), deleted items
   are purged from the state and their files removed, unless another item
-  still uses the same file. Until then their files stay where they were;
-  `.trash/` is not used.
+  still uses the same file. Until then their files stay where they were.
+  Nothing new goes to `.trash/`, and copies left there from before
+  `allow_delete` was turned on are removed under the same rule.
 
 Mail is never moved to `.trash/`: files are content-addressed and shared, so
 moving one could break another message.

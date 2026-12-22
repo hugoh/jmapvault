@@ -177,6 +177,9 @@ def backup(
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="Show what would change; write nothing.")
     ] = False,
+    repair: Annotated[
+        bool, typer.Option("--repair", help="Also fetch again stored items whose files are gone.")
+    ] = False,
     concurrency: Annotated[
         int | None,
         typer.Option(min=1, help="Parallel downloads (overrides the profile)."),
@@ -195,20 +198,25 @@ def backup(
     requested = _parse_types(only)
     if not all_profiles:
         profile = _load_profile(options)
+        _check_selection(requested, [profile])
         raise typer.Exit(
-            _backup_profile(options, profile, requested, concurrency, dry_run, progress)
+            _backup_profile(options, profile, requested, concurrency, dry_run, progress, repair)
         )
     if options.profile_name is not None:
         raise _fail("--all-profiles cannot be combined with --profile")
     config = _load_config(options)
     if not config.profiles:
         raise _fail("no profiles configured; run `jmapvault init`")
+    _check_selection(requested, list(config.profiles.values()))
+    use_env = len(config.profiles) == 1
     exit_code = ExitCode.OK
     for name in sorted(config.profiles):
         Console().print(f"== Profile {name} ==", markup=False, highlight=False)
         profile = config.profiles[name]
         try:
-            code = _backup_profile(options, profile, requested, concurrency, dry_run, progress)
+            code = _backup_profile(
+                options, profile, requested, concurrency, dry_run, progress, repair, use_env
+            )
         except typer.Exit as fatal:
             code = fatal.exit_code
         exit_code = max(exit_code, code)
@@ -222,19 +230,23 @@ def _backup_profile(
     concurrency: int | None,
     dry_run: bool,
     progress: ProgressMode,
+    repair: bool,
+    use_env: bool = True,
 ) -> int:
     if concurrency is not None:
         profile = profile.model_copy(update={"concurrency": concurrency})
     reporter = choose_reporter(progress, options.console)
 
     async def run(client: AsyncJMAPClient) -> RunReport:
-        return await run_backup(profile, client, only=requested, dry_run=dry_run, reporter=reporter)
+        return await run_backup(
+            profile, client, only=requested, dry_run=dry_run, reporter=reporter, repair=repair
+        )
 
     try:
         if not dry_run:
             ensure_meta(profile.destination, server=profile.server, user=profile.user)
         with reporter:
-            report = _connect_and_run(profile, run)
+            report = _connect_and_run(profile, run, use_env=use_env)
     except (OSError, sqlite3.Error) as error:
         raise _fail_unexpected(error) from error
     except JmapvaultError as error:
@@ -242,6 +254,16 @@ def _backup_profile(
     report_path = None if dry_run else run_report_path(profile.destination, report.started_at)
     render_run_report(report, Console(), report_path)
     return report.exit_code
+
+
+def _check_selection(requested: set[str] | None, profiles: list[ProfileConfig]) -> None:
+    """Refuse ``--only`` types no profile is configured for: they would not be backed up."""
+    if requested is None:
+        return
+    configured = {name for profile in profiles for name in profile.types}
+    missing = sorted(requested - configured)
+    if missing:
+        raise _fail(f"--only: {', '.join(missing)} not in the configured types")
 
 
 def _parse_types(value: str | None) -> set[str] | None:
@@ -254,6 +276,8 @@ def _parse_types(value: str | None) -> set[str] | None:
         raise _fail(
             f"unknown data type(s) {', '.join(unknown)}; choose from {', '.join(sorted(known))}"
         )
+    if not requested:
+        raise _fail("--only names no data type")
     return requested
 
 
@@ -271,6 +295,8 @@ def status(ctx: typer.Context) -> None:
             render_status(db, console)
     except (OSError, sqlite3.Error) as error:
         raise _fail_unexpected(error) from error
+    except JmapvaultError as error:
+        raise _fail(str(error)) from error
 
 
 @app.command()
@@ -420,7 +446,7 @@ def init(
             "server": server,
             "user": user,
             "auth": auth,
-            "destination": str(destination) if destination else None,
+            "destination": str(destination.expanduser().absolute()) if destination else None,
             "password_command": password_command,
             "credential": "keyring" if store_in_keyring else None,
         }
@@ -450,7 +476,10 @@ def _merged_profile(
     values.update({key: value for key, value in changes.items() if value is not None})
     for required in ("user", "destination"):
         if required not in values:
-            values[required] = typer.prompt(required.capitalize())
+            answer = typer.prompt(required.capitalize())
+            if required == "destination":
+                answer = str(Path(answer).expanduser().absolute())
+            values[required] = answer
     parsed = parse_config({"profiles": {name: values}}, source)
     return parsed.profiles[name]
 
@@ -477,6 +506,8 @@ def auth_set(
             config, name, {"credential": "keyring"}, options.config_path
         )
         save_config(config, options.config_path)
+    except OSError as error:
+        raise _fail_unexpected(error) from error
     except JmapvaultError as error:
         raise _fail(str(error)) from error
     typer.echo(f"Secret for profile {name!r} stored in the keyring")
@@ -555,10 +586,13 @@ def _with_session[T](options: Options, use: Callable[[Session], T]) -> T:
 
 
 def _connect_and_run[T](
-    profile: ProfileConfig, use: Callable[[AsyncJMAPClient], Awaitable[T]]
+    profile: ProfileConfig,
+    use: Callable[[AsyncJMAPClient], Awaitable[T]],
+    *,
+    use_env: bool = True,
 ) -> T:
     try:
-        auth = build_auth(profile)
+        auth = build_auth(profile, use_env=use_env)
         return anyio.run(_in_client, profile, auth, use)
     except JmapvaultError as error:
         raise _fail(str(error)) from error

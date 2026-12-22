@@ -176,6 +176,13 @@ class StateDB:
                 f"{path.resolve().as_uri()}?{options}", uri=True, isolation_level=None
             )
             self._connection.row_factory = sqlite3.Row
+            try:
+                self._refuse_newer_schema()
+            except sqlite3.DatabaseError:
+                pass  # damaged: left to integrity_check or the first query to report
+            except BaseException:
+                self._connection.close()
+                raise
             return
         if str(path) != IN_MEMORY:
             ensure_private_dir(path.parent)
@@ -209,13 +216,17 @@ class StateDB:
     def schema_version(self) -> int:
         return self._connection.execute("PRAGMA user_version").fetchone()[0]
 
-    def _migrate(self) -> None:
+    def _refuse_newer_schema(self) -> None:
         current = self.schema_version
         if current > len(MIGRATIONS):
             raise ConfigError(
                 f"state database schema v{current} is newer than this jmapvault "
                 f"(supports v{len(MIGRATIONS)}); upgrade jmapvault"
             )
+
+    def _migrate(self) -> None:
+        self._refuse_newer_schema()
+        current = self.schema_version
         for version, migration in enumerate(MIGRATIONS[current:], start=current + 1):
             with self.transaction():
                 migration(self._connection)
@@ -315,6 +326,13 @@ class StateDB:
             (account_id, data_type),
         )
         return {row["item_id"] for row in rows}
+
+    def accounts_with_items(self, data_type: str) -> set[str]:
+        rows = self._connection.execute(
+            "SELECT DISTINCT account_id FROM items WHERE data_type = ? AND deleted_at IS NULL",
+            (data_type,),
+        )
+        return {row["account_id"] for row in rows}
 
     def live_items(self, account_id: str, data_type: str) -> list[Item]:
         rows = self._connection.execute(

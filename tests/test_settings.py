@@ -1,7 +1,10 @@
 import json
 
+import httpx
 import pytest
+import respx
 
+from tests.fake_jmap import API_URL
 from tests.fake_jmap_pim import MASKED_EMAIL, QUOTA, SUBMISSION, VACATION
 from tests.mail_helpers import backup, make_profile, snapshot
 
@@ -215,3 +218,32 @@ async def test_masked_email_failure_is_recorded(pim, destination):
     assert report.exit_code == 1
     assert report.stats["A1/settings"].errors == 1
     assert (destination / "^a1/settings/quota.json").exists()
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        httpx.ReadTimeout("slow"),
+        httpx.Response(200, text="<html>"),
+        httpx.Response(200, json={"methodResponses": []}),
+    ],
+)
+async def test_masked_email_failure_does_not_cost_the_other_settings(pim, destination, failure):
+    seed(pim)
+    pim.accounts["A1"].capabilities[MASKED_EMAIL] = {}
+
+    def answer(request):
+        if b"MaskedEmail/get" not in request.content:
+            return pim._api_response(request)
+        if isinstance(failure, Exception):
+            raise failure
+        return failure
+
+    respx.post(API_URL).mock(side_effect=answer)
+    report = await backup(profile_for(destination))
+
+    assert report.exit_code == 1
+    assert [e.message.split(":")[0] for e in report.errors] == ["MaskedEmail/get"]
+    assert {"identities", "vacation", "quota"} == {
+        path.stem for path in (destination / "^a1/settings").glob("*.json")
+    }

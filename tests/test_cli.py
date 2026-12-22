@@ -1,14 +1,17 @@
+import base64
 import json
 import shutil
 import sqlite3
 import tomllib
 
 import httpx
+import keyring
 import pytest
 import respx
 from typer.testing import CliRunner
 
 from jmapvault.cli import app
+from jmapvault.config import load_config, save_config
 from jmapvault.exit_codes import ExitCode
 from jmapvault.lock import run_lock
 from jmapvault.state import StateDB, state_db_path
@@ -393,6 +396,20 @@ def test_backup_dry_run_prints_the_plan_and_writes_nothing(configured, destinati
     assert server.downloads == []
 
 
+@pytest.mark.parametrize("prompted", [True, False])
+def test_init_saves_a_relative_destination_as_absolute(
+    config_path, tmp_path, monkeypatch, prompted
+):
+    monkeypatch.chdir(tmp_path)
+    option, answer = ([], "rel\n") if prompted else (["--destination", "rel"], None)
+
+    result = invoke(config_path, "init", "--user", "a@b.c", *option, input=answer)
+
+    assert result.exit_code == ExitCode.OK, result.output
+    saved = tomllib.loads(config_path.read_text())["profiles"]["default"]
+    assert saved["destination"] == str(tmp_path / "rel")
+
+
 def test_backup_reports_item_errors_with_exit_1(configured, server):
     server.add_email("A1", RAW_1)
     bad = server.add_email("A1", RAW_2)
@@ -418,6 +435,40 @@ def test_backup_only_rejects_unknown_types(configured, server):
 
     assert result.exit_code == ExitCode.FATAL
     assert "bogus" in result.output
+
+
+@pytest.mark.parametrize("value", ["", " , "])
+def test_backup_only_rejects_an_empty_selection(configured, server, value):
+    result = invoke(configured, "backup", "--only", value)
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "no data type" in result.output
+
+
+@pytest.mark.parametrize("extra", [[], ["--all-profiles"]])
+def test_backup_only_rejects_types_no_profile_has(configured, server, extra):
+    config = load_config(configured)
+    config.profiles["p"].types = ["mail"]
+    save_config(config, configured)
+
+    result = invoke(configured, "backup", "--only", "mail,contacts", *extra)
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "contacts not in the configured types" in result.output
+    assert server.downloads == []
+
+
+def test_backup_repair_restores_a_file_verify_reports(configured, destination, server):
+    server.add_email("A1", RAW_1)
+    invoke(configured, "backup")
+    lost = next((destination / "^a1" / "mail" / "objects").rglob("*.eml"))
+    lost.unlink()
+
+    assert "backup --repair" in invoke(configured, "verify").output
+    assert invoke(configured, "backup").exit_code == ExitCode.OK
+    assert not lost.exists()
+    assert invoke(configured, "backup", "--repair").exit_code == ExitCode.OK
+    assert lost.exists()
 
 
 def test_backup_concurrency_override(configured, server):
@@ -546,6 +597,19 @@ def test_auth_set_keeps_other_profile_fields(config_path, destination):
     assert profile["credential"] == "keyring"
 
 
+def test_auth_set_reports_an_unwritable_config(config_path, destination, monkeypatch):
+    invoke(config_path, "--profile", "p", *init_args(destination))
+
+    def refuse(*args):
+        raise PermissionError(13, "Permission denied", str(config_path))
+
+    monkeypatch.setattr("jmapvault.cli.save_config", refuse)
+    result = invoke(config_path, "--profile", "p", "auth", "set", "--stdin", input="pw\n")
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "Permission denied" in result.output
+
+
 def test_auth_set_unknown_profile_exits_2(config_path, destination):
     invoke(config_path, "--profile", "p", *init_args(destination))
 
@@ -555,6 +619,9 @@ def test_auth_set_unknown_profile_exits_2(config_path, destination):
 
 
 def add_second_profile(config_path, tmp_path, name="b", user="bob@example.com"):
+    # --all-profiles ignores JMAPVAULT_PASSWORD, so both logins need a stored secret.
+    for login in ("alice@example.com", user):
+        keyring.set_password("jmapvault", login, f"pw-{login}")
     return invoke(
         config_path,
         "--profile",
@@ -582,6 +649,32 @@ def test_backup_all_profiles_runs_each_in_name_order(configured, tmp_path, desti
     assert len(list((tmp_path / "backup-b" / "^a1" / "mail" / "objects").rglob("*.eml"))) == 1
     assert state_db_path(destination).exists()
     assert state_db_path(tmp_path / "backup-b").exists()
+
+
+def test_backup_all_profiles_sends_each_server_only_its_own_secret(
+    configured, tmp_path, server, monkeypatch
+):
+    add_second_profile(configured, tmp_path)
+    monkeypatch.setenv("JMAPVAULT_PASSWORD", "from-env")
+
+    result = invoke(configured, "backup", "--all-profiles", "--progress", "none")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    sent = {
+        base64.b64decode(call.request.headers["Authorization"].split()[1]).decode()
+        for call in respx.calls
+    }
+    assert sent == {
+        "alice@example.com:pw-alice@example.com",
+        "bob@example.com:pw-bob@example.com",
+    }
+    assert "JMAPVAULT_PASSWORD and JMAPVAULT_TOKEN are ignored" in " ".join(result.output.split())
+
+
+def test_backup_all_profiles_uses_the_environment_for_a_single_profile(configured, server):
+    result = invoke(configured, "backup", "--all-profiles", "--progress", "none")
+
+    assert result.exit_code == ExitCode.OK, result.output
 
 
 def test_backup_all_profiles_is_sorted_by_name(configured, tmp_path, server):
@@ -621,6 +714,29 @@ def test_backup_all_profiles_newer_state_db_does_not_stop_others(
     assert result.exit_code == ExitCode.FATAL
     assert "upgrade jmapvault" in result.output
     assert len(list((destination / "^a1" / "mail" / "objects").rglob("*.eml"))) == 1
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["status"],
+        ["verify"],
+        ["backup", "--dry-run"],
+        ["export", "contacts", "--output", "unused"],
+    ],
+)
+def test_newer_state_db_is_refused(configured, destination, server, command):
+    with StateDB(state_db_path(destination)):
+        pass
+    connection = sqlite3.connect(state_db_path(destination))
+    connection.execute("PRAGMA user_version = 99")
+    connection.close()
+
+    result = invoke(configured, *command)
+
+    assert result.exit_code == ExitCode.FATAL
+    assert isinstance(result.exception, SystemExit)
+    assert "upgrade jmapvault" in result.output
 
 
 def test_backup_all_profiles_exit_code_is_the_maximum(configured, tmp_path, server):

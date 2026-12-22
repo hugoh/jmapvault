@@ -111,9 +111,12 @@ class _Verifier:
     def run(self, items: list[Item]) -> None:
         live = [item for item in items if item.deleted_at is None]
         counts: dict[str, int] = defaultdict(int)
-        for item in live:
-            counts[f"{item.account_id}/{item.data_type}"] += 1
-            self._check_item(item)
+        for item in items:
+            if item.deleted_at is None:
+                counts[f"{item.account_id}/{item.data_type}"] += 1
+                self._check_item(item)
+            else:
+                self._check_deleted_item(item)
         self.report.checked = dict(sorted(counts.items()))
         self._check_mail_indexes(live)
         self._check_orphans(items)
@@ -138,17 +141,39 @@ class _Verifier:
                     **identity,
                 )
         if self.deep and present and item.sha256:
-            self._check_hash(item, identity)
+            self._check_hash(item, item.path, identity)
 
-    def _check_hash(self, item: Item, identity: dict[str, str]) -> None:
+    def _check_deleted_item(self, item: Item) -> None:
+        """An item deleted on the server is kept until purged, in place or in ``.trash/``.
+
+        A lost email is an error. Other types are only a warning, since emptying
+        ``.trash/`` by hand is a reasonable thing to do.
+        """
+        identity = {"data_type": item.data_type, "item_id": item.item_id}
+        for relpath in item_files(item):
+            candidates = (relpath, self.store.trash_path(relpath))
+            kept = next((p for p in candidates if self.store.absolute(p).is_file()), None)
+            if kept is None:
+                self._add(
+                    "missing-deleted",
+                    "error" if item.data_type == EMAIL_STATE else "warning",
+                    item.account_id,
+                    "file kept for an item deleted on the server does not exist",
+                    path=relpath,
+                    **identity,
+                )
+            elif self.deep and relpath == item.path and item.sha256:
+                self._check_hash(item, kept, identity)
+
+    def _check_hash(self, item: Item, relpath: str, identity: dict[str, str]) -> None:
         try:
-            actual = _content_sha256(self.store.absolute(item.path))
+            actual = _content_sha256(self.store.absolute(relpath))
         except Exception as error:
             actual, reason = None, f"unreadable: {error}"
         else:
             reason = f"sha256 is {actual}, expected {item.sha256}"
         if actual != item.sha256:
-            self._add("corrupt", "error", item.account_id, reason, path=item.path, **identity)
+            self._add("corrupt", "error", item.account_id, reason, path=relpath, **identity)
 
     def _check_mail_indexes(self, live: list[Item]) -> None:
         by_account: dict[str, dict[str, str | None]] = defaultdict(dict)
@@ -164,7 +189,9 @@ class _Verifier:
     @staticmethod
     def _index_problem(path: Path, expected: dict[str, str | None]) -> str | None:
         try:
-            rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+            # Not str.splitlines(), which also splits on U+2028 or U+0085 inside a subject.
+            with path.open(encoding="utf-8") as lines:
+                rows = [json.loads(line) for line in lines if line.strip()]
             listed = {row["id"]: row.get("sha256") for row in rows}
         except FileNotFoundError:
             return "index.jsonl is missing"

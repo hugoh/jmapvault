@@ -28,6 +28,7 @@ class SettingsSyncer:
     """
 
     data_type = "settings"
+    object_type = None
     capabilities = (SUBMISSION, VACATION, QUOTA, MASKED_EMAIL)
 
     async def plan(self, ctx: SyncContext) -> SettingsPlan:

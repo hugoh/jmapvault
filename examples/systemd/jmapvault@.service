@@ -8,15 +8,23 @@
 # secret service) must stay reachable from the user session, so there is no
 # PrivateNetwork, ProtectHome=yes or restrictive syscall filter. Add
 # ReadWritePaths= for the destination if you tighten ProtectSystem/ProtectHome.
+#
+# User units cannot wait for network-online.target, which only exists in the
+# system manager. A run started before the network is up (Persistent=true
+# catches up at login or boot) exits 2 and is retried instead. Exit 1, some
+# items failed, is not retried: the next scheduled run does that.
 
 [Unit]
 Description=JMAP backup (profile %i)
-Wants=network-online.target
-After=network-online.target
+StartLimitIntervalSec=1h
+StartLimitBurst=4
 
 [Service]
 Type=oneshot
 ExecStart=%h/.local/bin/jmapvault --profile %i --log-format json backup --progress log
+Restart=on-failure
+RestartPreventExitStatus=1
+RestartSec=5min
 Nice=10
 IOSchedulingClass=idle
 NoNewPrivileges=yes

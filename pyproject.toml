@@ -26,10 +26,10 @@ dependencies = [
   "keyring",
   "platformdirs",
   "pydantic",
-  "pydantic-settings",
   "rich",
   "stamina",
   "tomli-w>=1.2.0",
+  "tomlkit>=0.13.0",
   "typer",
 ]
 dynamic = ["version"]

@@ -1,9 +1,11 @@
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from jmapvault.config import (
     Config,
+    ProfileConfig,
     default_config_path,
     load_config,
     save_config,
@@ -202,3 +204,86 @@ def test_oauth2_profile_reads_oauth_section(tmp_path):
     assert (oauth.client_id, oauth.issuer) == ("cid", "https://auth.example.com")
     assert oauth.scopes == ["a", "b"]
     assert oauth.flow == "browser"
+
+
+def test_destination_expands_the_home_directory(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    profile = ProfileConfig.model_validate({"user": "a@b.c", "destination": "~/backup"})
+
+    assert profile.destination == tmp_path / "backup"
+
+
+def test_destination_with_an_unknown_home_is_rejected():
+    with pytest.raises(ValidationError, match="cannot expand"):
+        ProfileConfig.model_validate({"user": "a@b.c", "destination": "~no-such-user-x/backup"})
+
+
+COMMENTED = """\
+# my backups
+[profiles.home]
+user = "a@b.c"  # login
+destination = "~/backup"
+
+# keep this small
+[profiles.home.mail]
+exclude_mailboxes = ["Archive"]  # old stuff
+
+[profiles.work]
+user = "w@b.c"
+destination = "/srv/work"
+"""
+
+
+def test_save_config_keeps_comments_and_untouched_values(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text(COMMENTED)
+    config = load_config(path)
+
+    save_config(config, path)
+    assert path.read_text() == COMMENTED
+
+    config.profiles["home"] = config.profiles["home"].model_copy(update={"credential": "keyring"})
+    config.profiles["work"].concurrency = 2
+    config.profiles["new"] = ProfileConfig.model_validate(
+        {"user": "n@b.c", "destination": "/srv/new", "mail": {"compress": "zstd"}}
+    )
+    save_config(config, path)
+
+    text = path.read_text()
+    for line in COMMENTED.splitlines():
+        assert line in text
+    saved = load_config(path)
+    assert saved.model_dump(exclude_unset=True) == config.model_dump(exclude_unset=True)
+
+
+@pytest.mark.parametrize("text", ["", "# nothing yet\n", "[profiles]\n"])
+def test_save_config_adds_a_profile_to_a_file_without_any(tmp_path, text):
+    path = tmp_path / "config.toml"
+    path.write_text(text)
+    profile = ProfileConfig.model_validate({"user": "n@b.c", "destination": "/srv/new"})
+
+    save_config(Config(profiles={"new": profile}), path)
+
+    assert path.read_text().startswith(text)
+    assert load_config(path).profiles["new"].user == "n@b.c"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'profiles.home = {user = "a@b.c", destination = "/x"}\n',
+        '[profiles]\nhome.user = "a@b.c"\nhome.destination = "/x"\n',
+        '[profiles.home.mail]\ncompress = "none"\n[profiles.home]\nuser = "a@b.c"\n'
+        'destination = "/x"\n',
+    ],
+)
+def test_save_config_handles_other_toml_layouts(tmp_path, text):
+    path = tmp_path / "config.toml"
+    path.write_text(text)
+    config = load_config(path)
+    config.profiles["home"].concurrency = 3
+
+    save_config(config, path)
+
+    assert load_config(path) == config

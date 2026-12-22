@@ -1,8 +1,10 @@
 from collections import defaultdict
 
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
+from jmapvault.tables import add_plain_row
 from jmapvault.verify import Problem, VerifyReport
 
 EXAMPLES_PER_KIND = 5
@@ -14,11 +16,13 @@ def render_verify_report(report: VerifyReport, console: Console) -> None:
             "[yellow]warning:[/] a backup run holds the lock; results may be inconsistent"
         )
     for message in report.integrity_errors:
-        console.print(f"[red]state.db integrity error:[/] {message}")
+        console.print(f"[red]state.db integrity error:[/] {escape(message)}")
     if report.checked:
         console.print(_checked_table(report))
     for kind, problems in _grouped(report.problems).items():
         console.print(_problem_table(kind, problems))
+    if any(problem.kind == "missing" for problem in report.problems):
+        console.print("Run `jmapvault backup --repair` to fetch the missing files again.")
     console.print(_summary_line(report))
 
 
@@ -28,7 +32,7 @@ def _checked_table(report: VerifyReport) -> Table:
         table.add_column(column)
     for key, count in report.checked.items():
         account_id, data_type = key.split("/", 1)
-        table.add_row(account_id, data_type, str(count))
+        add_plain_row(table, account_id, data_type, str(count))
     return table
 
 
@@ -45,8 +49,8 @@ def _problem_table(kind: str, problems: list[Problem]) -> Table:
     for column in ("Account", "Item", "Path", "Detail"):
         table.add_column(column, overflow="fold")
     for problem in problems[:EXAMPLES_PER_KIND]:
-        table.add_row(
-            problem.account_id, problem.item_id or "-", problem.path or "-", problem.message
+        add_plain_row(
+            table, problem.account_id, problem.item_id or "-", problem.path or "-", problem.message
         )
     hidden = len(problems) - EXAMPLES_PER_KIND
     if hidden > 0:

@@ -5,6 +5,7 @@ from rich.table import Table
 
 from jmapvault.meta import META_DIR
 from jmapvault.runreport import RUNS_DIR, RunReport
+from jmapvault.tables import add_plain_row
 
 MAX_LISTED_ERRORS = 50
 BYTE_UNITS = ("KiB", "MiB", "GiB", "TiB")
@@ -44,7 +45,8 @@ def _summary_table(report: RunReport) -> Table:
     for column in columns:
         table.add_column(column, justify="right")
     for name, stats in report.stats.items():
-        table.add_row(
+        add_plain_row(
+            table,
             name,
             str(stats.new),
             str(stats.updated),
@@ -63,7 +65,7 @@ def _errors_table(report: RunReport) -> Table:
     for column in ("Account", "Type", "Item", "Message"):
         table.add_column(column)
     for error in report.errors[:MAX_LISTED_ERRORS]:
-        table.add_row(
-            error.account or "-", error.data_type or "-", error.item_id or "-", error.message
+        add_plain_row(
+            table, error.account or "-", error.data_type or "-", error.item_id or "-", error.message
         )
     return table

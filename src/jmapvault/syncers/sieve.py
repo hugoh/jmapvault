@@ -28,6 +28,7 @@ class SieveSyncer:
     """
 
     data_type = "sieve"
+    object_type = SCRIPT_STATE
     capabilities = ("urn:ietf:params:jmap:sieve",)
 
     async def plan(self, ctx: SyncContext) -> SievePlan:

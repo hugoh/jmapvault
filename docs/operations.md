@@ -7,8 +7,15 @@
 with the highest per-profile code; a fatal error in one profile does not stop
 the others. It cannot be combined with `--profile`.
 `backup` accepts `--only mail,contacts` (any of `mail`, `contacts`,
-`calendars`, `sieve`, `settings`) and `--concurrency N`. `verify --deep`
-re-hashes stored content; `verify --json` prints the report as JSON.
+`calendars`, `sieve`, `settings`; each must be in the profile's `types`, or in
+at least one profile's with `--all-profiles`) and `--concurrency N`. `verify --deep`
+re-hashes stored content, including what is kept of items deleted on the
+server; `verify --json` prints the report as JSON.
+
+If `verify` reports missing files, `backup --repair` fetches them again from
+the server; ordinary runs only look at what changed there. For a corrupt file,
+delete it first, then repair. An item the server no longer has is marked as
+deleted.
 
 ## Pairing with restic or borg
 
@@ -42,7 +49,12 @@ Scheduled runs should use `--log-format json --progress log`.
 | 1 | Completed, but some items or data types had errors |
 | 2 | Fatal: bad config, authentication failure, lock held, server unreachable |
 
-`verify` exits 1 when it finds missing or corrupt files, and 2 when there is
+A type the server does not offer is skipped with a log line. If the backup
+already holds items of that type, the run exits 1 instead: the server or the
+credential lost access to data that used to be backed up.
+
+`verify` exits 1 when it finds missing or corrupt files (a file gone from
+`.trash/` is only a warning), and 2 when there is
 no state database. `export` uses the same codes (see [Exporting](exporting.md)).
 
 ## Logging and progress

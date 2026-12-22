@@ -145,6 +145,30 @@ def test_modified_override_becomes_second_vevent_with_recurrence_id():
     assert "RECURRENCE-ID;TZID=Europe/Paris:20260308T100000" in lines(ics)
 
 
+def test_added_occurrence_becomes_rdate():
+    ics = convert(
+        timeZone="Europe/Paris",
+        recurrenceRule={"frequency": "weekly", "count": 2},
+        recurrenceOverrides={"2026-03-04T10:00:00": {}, "2026-03-05T10:00:00": {"title": "Extra"}},
+    )
+
+    master, *overrides = events_of(ics)
+    assert "RDATE;TZID=Europe/Paris:20260304T100000,20260305T100000" in lines(ics)
+    assert len(overrides) == 2
+    assert all("RDATE" not in override for override in overrides)
+    assert "EXDATE" not in master
+
+
+def test_added_all_day_occurrence_becomes_a_date_rdate():
+    ics = convert(
+        start="2026-03-01T00:00:00",
+        showWithoutTime=True,
+        recurrenceOverrides={"2026-03-04T00:00:00": {}},
+    )
+
+    assert "RDATE;VALUE=DATE:20260304" in lines(ics)
+
+
 def test_override_with_nested_patch_path_is_applied():
     ics = convert(
         timeZone="Etc/UTC",
