@@ -233,8 +233,8 @@ class MailSyncer(PlannedSyncer):
                 for _ in range(int(workers)):
                     group.start_soon(self._worker, ctx, receiver.clone(), downloaded, outcome)
                 receiver.close()
-        except* AuthenticationFailed as failures:
-            raise failures.exceptions[0] from None
+        except BaseExceptionGroup as failures:
+            raise _main_failure(failures) from failures
         finally:
             with anyio.CancelScope(shield=True):
                 await self._commit(ctx, downloaded)
@@ -351,6 +351,25 @@ class MailSyncer(PlannedSyncer):
         )
         path = ctx.store.mail_index_path(ctx.account_id)
         atomic_write_jsonl(ctx.store.absolute(path), rows)
+
+
+def _main_failure(group: BaseExceptionGroup) -> BaseException:
+    """The failure to report for a task group: a refused credential first, since it is fatal."""
+    leaves: list[BaseException] = []
+    pending: list[BaseException] = [group]
+    while pending:
+        error = pending.pop(0)
+        if isinstance(error, BaseExceptionGroup):
+            pending.extend(error.exceptions)
+        else:
+            leaves.append(error)
+    return min(
+        leaves,
+        key=lambda error: (
+            not isinstance(error, AuthenticationFailed),
+            isinstance(error, Exception),
+        ),
+    )
 
 
 def _email_meta(email: Email, downloaded_size: int) -> dict[str, Any]:

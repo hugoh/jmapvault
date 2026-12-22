@@ -3,6 +3,9 @@ import httpx
 import pytest
 import respx
 
+from jmapvault.errors import AuthenticationFailed
+from jmapvault.store import Store
+from jmapvault.syncers.mail import _main_failure
 from tests.fake_jmap import DOWNLOAD_RE
 from tests.mail_helpers import RAW_1, backup, make_profile, object_files
 
@@ -63,3 +66,26 @@ async def test_files_are_synced_before_their_items_are_recorded(server, destinat
 
     assert report.exit_code == 0
     assert len(synced) == 5
+
+
+async def test_a_full_disk_is_reported_as_such(server, destination, monkeypatch):
+    server.add_email("A1", RAW_1)
+
+    def full(self, relpaths):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Store, "sync_files", full)
+    monkeypatch.setattr("jmapvault.syncers.mail.COMMIT_EVERY", 1)
+
+    report = await backup(make_profile(destination))
+
+    assert [error.message for error in report.errors] == [
+        "OSError: [Errno 28] No space left on device"
+    ]
+
+
+def test_a_refused_credential_outranks_other_failures():
+    refused = AuthenticationFailed("refused")
+    group = ExceptionGroup("", [OSError("disk"), ExceptionGroup("", [refused])])
+
+    assert _main_failure(group) is refused
