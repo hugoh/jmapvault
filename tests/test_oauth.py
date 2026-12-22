@@ -14,8 +14,12 @@ from jmapvault.credentials import (
     KeyringTokenStore,
     build_auth,
 )
+from jmapvault.engine import run_backup
 from jmapvault.errors import CredentialError
 from jmapvault.exit_codes import ExitCode
+from jmapvault.progress import QuietReporter
+from jmapvault.session import connect
+from tests.fake_jmap import FakeJMAPServer
 from tests.test_cli import SESSION
 
 runner = CliRunner()
@@ -374,3 +378,45 @@ def test_logout_also_deletes_a_token_stored_under_the_bare_user(config_path, fak
 
     assert result.exit_code == ExitCode.OK, result.output
     assert fake_keyring.get_password(OAUTH_KEYRING_SERVICE, USER) is None
+
+
+def temporarily_down():
+    return [
+        httpx.ConnectError("connection reset"),
+        httpx.Response(503, text="<html>down</html>"),
+        httpx.Response(400, json={"error": "temporarily_unavailable"}),
+        httpx.Response(200, json=token_json("access-2", "refresh-2")),
+    ]
+
+
+@pytest.mark.anyio
+@respx.mock
+async def test_unreachable_token_endpoint_is_retried_not_fatal(fake_keyring, tmp_path):
+    server = FakeJMAPServer()
+    server.install()
+    server.add_email("A1", b"Subject: one\r\n\r\nhi\r\n")
+    mock_discovery()
+    refresh = respx.post(TOKEN_URL).mock(side_effect=temporarily_down())
+    store_record(fake_keyring, expires_at=time.time() + 3600)
+    profile = ProfileConfig.model_validate(
+        {
+            "user": USER,
+            "server": SERVER,
+            "destination": str(tmp_path / "backup"),
+            "auth": "oauth2",
+            "types": ["mail"],
+            "retries": {"max_attempts": 5, "initial_backoff_seconds": 0},
+        }
+    )
+    auth = build_auth(profile)
+    async with await connect(profile, auth) as client:
+        auth._token = OAuth2Token("access-1", refresh_token="refresh-1", expires_at=1.0)
+
+        report = await run_backup(
+            profile, client, only=None, dry_run=False, reporter=QuietReporter()
+        )
+
+    assert report.errors == []
+    assert report.exit_code == ExitCode.OK
+    assert refresh.call_count == 4
+    assert stored(fake_keyring)["token"]["access_token"] == "access-2"

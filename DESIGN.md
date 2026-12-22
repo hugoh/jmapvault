@@ -122,7 +122,9 @@ and the token (access, refresh, expiry, scope). `build_auth` returns jmaplib's
 refreshed (possibly rotated) token is persisted before it is used. With no
 stored token, or when the refresh is refused (`invalid_grant`, revoked), the
 run fails fatally (exit 2) with a hint to run `jmapvault auth login`. Tokens
-are never printed or logged.
+are never printed or logged. An unreachable authorization server is not a
+refusal: the refresher raises `httpx.ConnectError`, so the request that needed
+the token is retried like any other.
 
 The backup directory carries a small `.jmapvault/meta.toml` (server URL, user,
 account ids, format version, created-at) so a moved backup can be identified

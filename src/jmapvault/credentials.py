@@ -12,11 +12,13 @@ from jmap import JMAPError
 from jmap.auth import (
     BasicAuth,
     BearerAuth,
+    DiscoveryError,
     OAuth2Auth,
     OAuth2Token,
     OAuthClient,
     OAuthError,
 )
+from jmap.core.errors import TransportError
 from keyring.errors import KeyringError, PasswordDeleteError
 
 from jmapvault.config import ProfileConfig
@@ -26,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 KEYRING_SERVICE = "jmapvault"
 OAUTH_KEYRING_SERVICE = "jmapvault-oauth"
+TEMPORARY_OAUTH_ERRORS = frozenset({"server_error", "temporarily_unavailable"})
 LOGIN_HINT = "run `jmapvault auth login`"
 PASSWORD_ENV_VAR = "JMAPVAULT_PASSWORD"
 TOKEN_ENV_VAR = "JMAPVAULT_TOKEN"
@@ -167,6 +170,13 @@ def _build_oauth2_auth(profile: ProfileConfig) -> OAuth2Auth:
 
 
 def _refresher(grant: StoredGrant):
+    """The refresh callable for ``OAuth2Auth``, which runs it while sending a request.
+
+    A refused token is a ``CredentialError``, which ends the run. When the authorization
+    server cannot be reached or answers nonsense, the request was never sent: that is
+    reported as ``httpx.ConnectError`` so the caller's usual retries apply.
+    """
+
     def refresh(token: OAuth2Token) -> OAuth2Token:
         if token.refresh_token is None:
             raise CredentialError(f"the stored OAuth token cannot be refreshed; {LOGIN_HINT}")
@@ -175,9 +185,13 @@ def _refresher(grant: StoredGrant):
             with OAuthClient(metadata, client_id=grant.client_id) as client:
                 return client.refresh(token.refresh_token)
         except OAuthError as error:
+            if error.error in TEMPORARY_OAUTH_ERRORS:
+                raise httpx.ConnectError(f"cannot refresh the OAuth token: {error}") from error
             raise CredentialError(
                 f"the OAuth token was refused ({error.error}); {LOGIN_HINT}"
             ) from error
+        except (TransportError, DiscoveryError) as error:
+            raise httpx.ConnectError(f"cannot refresh the OAuth token: {error}") from error
         except JMAPError as error:
             raise CredentialError(f"cannot refresh the OAuth token: {error}") from error
 
