@@ -174,13 +174,17 @@ def _add_recurrence(vevent: Event, event: Mapping[str, Any]) -> None:
         recur = _recur(rule, zone, all_day=all_day)
         if recur is not None:
             vevent.add("rrule", recur)
-    excluded = [
-        _local(key, zone, all_day=all_day)
-        for key, patch in sorted((event.get("recurrenceOverrides") or {}).items())
-        if patch.get("excluded")
-    ]
+    excluded, included = [], []
+    for key, patch in sorted((event.get("recurrenceOverrides") or {}).items()):
+        moment = _local(key, zone, all_day=all_day)
+        (excluded if patch.get("excluded") else included).append(moment)
     if excluded:
         vevent.add("exdate", excluded)
+    # An override may add an occurrence the rules do not produce. One they do produce
+    # is listed too, rather than expanding the rules to tell: RFC 5545 (3.8.5.2) counts
+    # duplicates once.
+    if included:
+        vevent.add("rdate", included)
 
 
 def _recur(rule: Mapping[str, Any], zone: tzinfo | None, *, all_day: bool) -> vRecur | None:
