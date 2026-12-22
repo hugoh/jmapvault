@@ -316,6 +316,13 @@ class StateDB:
         )
         return {row["item_id"] for row in rows}
 
+    def accounts_with_items(self, data_type: str) -> set[str]:
+        rows = self._connection.execute(
+            "SELECT DISTINCT account_id FROM items WHERE data_type = ? AND deleted_at IS NULL",
+            (data_type,),
+        )
+        return {row["account_id"] for row in rows}
+
     def live_items(self, account_id: str, data_type: str) -> list[Item]:
         rows = self._connection.execute(
             "SELECT * FROM items "

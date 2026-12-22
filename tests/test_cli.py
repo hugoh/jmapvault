@@ -9,6 +9,7 @@ import respx
 from typer.testing import CliRunner
 
 from jmapvault.cli import app
+from jmapvault.config import load_config, save_config
 from jmapvault.exit_codes import ExitCode
 from jmapvault.lock import run_lock
 from jmapvault.state import StateDB, state_db_path
@@ -418,6 +419,27 @@ def test_backup_only_rejects_unknown_types(configured, server):
 
     assert result.exit_code == ExitCode.FATAL
     assert "bogus" in result.output
+
+
+@pytest.mark.parametrize("value", ["", " , "])
+def test_backup_only_rejects_an_empty_selection(configured, server, value):
+    result = invoke(configured, "backup", "--only", value)
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "no data type" in result.output
+
+
+@pytest.mark.parametrize("extra", [[], ["--all-profiles"]])
+def test_backup_only_rejects_types_no_profile_has(configured, server, extra):
+    config = load_config(configured)
+    config.profiles["p"].types = ["mail"]
+    save_config(config, configured)
+
+    result = invoke(configured, "backup", "--only", "mail,contacts", *extra)
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "contacts not in the configured types" in result.output
+    assert server.downloads == []
 
 
 def test_backup_concurrency_override(configured, server):

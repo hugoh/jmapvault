@@ -59,6 +59,10 @@ class PlannedSyncer:
     def __init__(self, page_size: int | None = None) -> None:
         self._page_size = page_size
 
+    @property
+    def object_type(self) -> str:
+        return self.kind.object_type
+
     def item_present(self, ctx: SyncContext, item: Item | None) -> bool:
         raise NotImplementedError
 

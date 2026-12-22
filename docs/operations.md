@@ -7,7 +7,8 @@
 with the highest per-profile code; a fatal error in one profile does not stop
 the others. It cannot be combined with `--profile`.
 `backup` accepts `--only mail,contacts` (any of `mail`, `contacts`,
-`calendars`, `sieve`, `settings`) and `--concurrency N`. `verify --deep`
+`calendars`, `sieve`, `settings`; each must be in the profile's `types`, or in
+at least one profile's with `--all-profiles`) and `--concurrency N`. `verify --deep`
 re-hashes stored content; `verify --json` prints the report as JSON.
 
 ## Pairing with restic or borg
@@ -41,6 +42,10 @@ Scheduled runs should use `--log-format json --progress log`.
 | 0 | Success |
 | 1 | Completed, but some items or data types had errors |
 | 2 | Fatal: bad config, authentication failure, lock held, server unreachable |
+
+A type the server does not offer is skipped with a log line. If the backup
+already holds items of that type, the run exits 1 instead: the server or the
+credential lost access to data that used to be backed up.
 
 `verify` exits 1 when it finds missing or corrupt files, and 2 when there is
 no state database. `export` uses the same codes (see [Exporting](exporting.md)).

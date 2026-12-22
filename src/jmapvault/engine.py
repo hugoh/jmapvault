@@ -100,6 +100,11 @@ class Syncer(Protocol):
     data_type: str
 
     @property
+    def object_type(self) -> str | None:
+        """The type its items are recorded under in ``state.db``; ``None`` when they are not."""
+        ...
+
+    @property
     def capabilities(self) -> tuple[str, ...]: ...
 
     async def plan(self, ctx: SyncContext) -> Plan: ...
@@ -207,6 +212,7 @@ async def _execute(
         for syncer in selected
         for account_id in _accounts_for(syncer, profile, session, known_accounts)
     ]
+    _report_unavailable(profile, state, session, selected, planned, known_accounts, errors)
     fatal = False
     several_accounts = len({account_id for _, account_id in planned}) > 1
     reporter.log(f"connected: {len(planned)} data set(s) to back up")
@@ -269,6 +275,47 @@ async def _run_syncer(syncer: Syncer, ctx: SyncContext) -> None:
         ctx.stats.duration = time.monotonic() - began
 
 
+def _report_unavailable(
+    profile: ProfileConfig,
+    state: StateDB,
+    session: Session,
+    selected: list[Syncer],
+    planned: list[tuple[Syncer, Id]],
+    known_accounts: list[Id],
+    errors: list[ErrorEntry],
+) -> None:
+    """Report configured types no account offers, so they are never skipped in silence.
+
+    Many servers lack some of the default types, so this is a warning when the profile
+    lists the type and an info line otherwise. It is an error when the backup already
+    holds items of that type for a chosen account: the server or the credential then
+    lost access to data that used to be backed up.
+    """
+    for syncer in selected:
+        covered = {account_id for other, account_id in planned if other is syncer}
+        chosen = _chosen_accounts(syncer, profile, session, known_accounts)
+        stored = state.accounts_with_items(syncer.object_type) if syncer.object_type else set()
+        # Without a primary account there is nothing to compare with: any stored one counts.
+        lost = sorted((stored & set(chosen) if chosen else stored) - covered)
+        for account_id in lost:
+            message = (
+                f"{syncer.data_type} is no longer offered by the server for this account; "
+                "its backup is not being updated (check the credential's permissions)"
+            )
+            extra = {"account": account_id, "data_type": syncer.data_type}
+            logger.warning(message, extra=extra)
+            errors.append(
+                ErrorEntry(account=account_id, data_type=syncer.data_type, message=message)
+            )
+        if not covered and not lost:
+            logger.log(
+                logging.WARNING if "types" in profile.model_fields_set else logging.INFO,
+                "%s: not offered by the server for this account; skipped",
+                syncer.data_type,
+                extra={"data_type": syncer.data_type},
+            )
+
+
 def accounts_to_back_up(syncer: Syncer, profile: ProfileConfig, session: Session) -> list[Id]:
     """The accounts a backup would run ``syncer`` for."""
     known, _ = _resolve_accounts(profile, session)
@@ -286,9 +333,10 @@ def _resolve_accounts(profile: ProfileConfig, session: Session) -> tuple[list[Id
     return known, unknown
 
 
-def _accounts_for(
+def _chosen_accounts(
     syncer: Syncer, profile: ProfileConfig, session: Session, chosen: list[Id]
 ) -> list[Id]:
+    """The accounts the profile selects for ``syncer``, whether or not they support it."""
     if profile.accounts == "primary":
         primary = (
             next(
@@ -302,10 +350,16 @@ def _accounts_for(
             or session.primary_account_for(CORE_URN)
             or session.implied_account()
         )
-        chosen = [primary] if primary else []
+        return [primary] if primary else []
+    return chosen
+
+
+def _accounts_for(
+    syncer: Syncer, profile: ProfileConfig, session: Session, chosen: list[Id]
+) -> list[Id]:
     return [
         account_id
-        for account_id in chosen
+        for account_id in _chosen_accounts(syncer, profile, session, chosen)
         if any(
             urn in session.accounts[account_id].account_capabilities for urn in syncer.capabilities
         )

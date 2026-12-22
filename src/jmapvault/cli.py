@@ -195,6 +195,7 @@ def backup(
     requested = _parse_types(only)
     if not all_profiles:
         profile = _load_profile(options)
+        _check_selection(requested, [profile])
         raise typer.Exit(
             _backup_profile(options, profile, requested, concurrency, dry_run, progress)
         )
@@ -203,6 +204,7 @@ def backup(
     config = _load_config(options)
     if not config.profiles:
         raise _fail("no profiles configured; run `jmapvault init`")
+    _check_selection(requested, list(config.profiles.values()))
     exit_code = ExitCode.OK
     for name in sorted(config.profiles):
         Console().print(f"== Profile {name} ==", markup=False, highlight=False)
@@ -244,6 +246,16 @@ def _backup_profile(
     return report.exit_code
 
 
+def _check_selection(requested: set[str] | None, profiles: list[ProfileConfig]) -> None:
+    """Refuse ``--only`` types no profile is configured for: they would not be backed up."""
+    if requested is None:
+        return
+    configured = {name for profile in profiles for name in profile.types}
+    missing = sorted(requested - configured)
+    if missing:
+        raise _fail(f"--only: {', '.join(missing)} not in the configured types")
+
+
 def _parse_types(value: str | None) -> set[str] | None:
     if value is None:
         return None
@@ -254,6 +266,8 @@ def _parse_types(value: str | None) -> set[str] | None:
         raise _fail(
             f"unknown data type(s) {', '.join(unknown)}; choose from {', '.join(sorted(known))}"
         )
+    if not requested:
+        raise _fail("--only names no data type")
     return requested
 
 
