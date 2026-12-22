@@ -6,6 +6,7 @@ from typing import Annotated, Literal
 
 import platformdirs
 import tomli_w
+import tomlkit
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -186,14 +187,31 @@ def _describe(error: ValidationError, source: Path) -> str:
     return "\n".join(lines)
 
 
-def save_config(config: Config, path: Path) -> None:
-    profiles = {
+def _profiles_as_data(config: Config) -> dict[str, dict]:
+    return {
         name: profile.model_dump(mode="json", exclude_unset=True)
         for name, profile in config.profiles.items()
     }
-    data = {"profiles": profiles}
+
+
+def save_config(config: Config, path: Path) -> None:
+    """Write ``config``, changing only the keys that differ so comments and layout stay."""
+    wanted = _profiles_as_data(config)
     try:
         mode = stat.S_IMODE(path.stat().st_mode)
+        text = path.read_text()
     except FileNotFoundError:
-        mode = PRIVATE_MODE
-    atomic_write_bytes(path, tomli_w.dumps(data).encode(), mode=mode)
+        data = tomli_w.dumps({"profiles": wanted})
+        atomic_write_bytes(path, data.encode(), mode=PRIVATE_MODE)
+        return
+    document = tomlkit.parse(text)
+    current = _profiles_as_data(parse_config(document.unwrap(), path))
+    profiles = document.setdefault("profiles", tomlkit.table(is_super_table=True))
+    for name, values in wanted.items():
+        if name not in profiles:
+            profiles[name] = values
+            continue
+        for key, value in values.items():
+            if key not in current[name] or current[name][key] != value:
+                profiles[name][key] = value
+    atomic_write_bytes(path, tomlkit.dumps(document).encode(), mode=mode)

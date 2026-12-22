@@ -597,6 +597,19 @@ def test_auth_set_keeps_other_profile_fields(config_path, destination):
     assert profile["credential"] == "keyring"
 
 
+def test_auth_set_reports_an_unwritable_config(config_path, destination, monkeypatch):
+    invoke(config_path, "--profile", "p", *init_args(destination))
+
+    def refuse(*args):
+        raise PermissionError(13, "Permission denied", str(config_path))
+
+    monkeypatch.setattr("jmapvault.cli.save_config", refuse)
+    result = invoke(config_path, "--profile", "p", "auth", "set", "--stdin", input="pw\n")
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "Permission denied" in result.output
+
+
 def test_auth_set_unknown_profile_exits_2(config_path, destination):
     invoke(config_path, "--profile", "p", *init_args(destination))
 

@@ -506,6 +506,8 @@ def auth_set(
             config, name, {"credential": "keyring"}, options.config_path
         )
         save_config(config, options.config_path)
+    except OSError as error:
+        raise _fail_unexpected(error) from error
     except JmapvaultError as error:
         raise _fail(str(error)) from error
     typer.echo(f"Secret for profile {name!r} stored in the keyring")
