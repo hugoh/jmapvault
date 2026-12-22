@@ -14,7 +14,7 @@ Each profile is a table `[profiles.<name>]`.
 | `auth` | `basic`, `bearer`, `oauth2` | `basic` | `oauth2` needs `auth login`; see [Authentication](authentication.md#oauth2) |
 | `password_command` | string | none | Command whose stdout is the secret |
 | `credential` | `keyring` | none | Set by `init --store-in-keyring` and `auth set` |
-| `destination` | path | required | Backup directory |
+| `destination` | path | required | Backup directory; `~` is expanded. Use an absolute path: a relative one depends on the current directory |
 | `types` | list of `mail`, `contacts`, `calendars`, `sieve`, `settings` | all five | Data types to back up |
 | `accounts` | `primary`, `all`, or list of account ids | `primary` | Which accounts to back up |
 | `allow_delete` | bool | `false` | Purge deleted items after the grace period |

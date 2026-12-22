@@ -111,6 +111,14 @@ class ProfileConfig(_Strict):
     calendars: CalendarsConfig = CalendarsConfig()
     oauth: OAuthConfig = OAuthConfig()
 
+    @field_validator("destination")
+    @classmethod
+    def _expand_home(cls, destination: Path) -> Path:
+        try:
+            return destination.expanduser()
+        except RuntimeError as error:
+            raise ValueError(f"cannot expand {str(destination)!r}: {error}") from error
+
     @model_validator(mode="after")
     def _oauth_settings_need_oauth2(self) -> "ProfileConfig":
         if "oauth" in self.model_fields_set and self.auth != "oauth2":

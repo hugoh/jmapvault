@@ -442,7 +442,7 @@ def init(
             "server": server,
             "user": user,
             "auth": auth,
-            "destination": str(destination) if destination else None,
+            "destination": str(destination.expanduser().absolute()) if destination else None,
             "password_command": password_command,
             "credential": "keyring" if store_in_keyring else None,
         }
@@ -472,7 +472,10 @@ def _merged_profile(
     values.update({key: value for key, value in changes.items() if value is not None})
     for required in ("user", "destination"):
         if required not in values:
-            values[required] = typer.prompt(required.capitalize())
+            answer = typer.prompt(required.capitalize())
+            if required == "destination":
+                answer = str(Path(answer).expanduser().absolute())
+            values[required] = answer
     parsed = parse_config({"profiles": {name: values}}, source)
     return parsed.profiles[name]
 

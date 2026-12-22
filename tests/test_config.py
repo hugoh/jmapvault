@@ -1,9 +1,11 @@
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from jmapvault.config import (
     Config,
+    ProfileConfig,
     default_config_path,
     load_config,
     save_config,
@@ -202,3 +204,16 @@ def test_oauth2_profile_reads_oauth_section(tmp_path):
     assert (oauth.client_id, oauth.issuer) == ("cid", "https://auth.example.com")
     assert oauth.scopes == ["a", "b"]
     assert oauth.flow == "browser"
+
+
+def test_destination_expands_the_home_directory(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    profile = ProfileConfig.model_validate({"user": "a@b.c", "destination": "~/backup"})
+
+    assert profile.destination == tmp_path / "backup"
+
+
+def test_destination_with_an_unknown_home_is_rejected():
+    with pytest.raises(ValidationError, match="cannot expand"):
+        ProfileConfig.model_validate({"user": "a@b.c", "destination": "~no-such-user-x/backup"})

@@ -394,6 +394,20 @@ def test_backup_dry_run_prints_the_plan_and_writes_nothing(configured, destinati
     assert server.downloads == []
 
 
+@pytest.mark.parametrize("prompted", [True, False])
+def test_init_saves_a_relative_destination_as_absolute(
+    config_path, tmp_path, monkeypatch, prompted
+):
+    monkeypatch.chdir(tmp_path)
+    option, answer = ([], "rel\n") if prompted else (["--destination", "rel"], None)
+
+    result = invoke(config_path, "init", "--user", "a@b.c", *option, input=answer)
+
+    assert result.exit_code == ExitCode.OK, result.output
+    saved = tomllib.loads(config_path.read_text())["profiles"]["default"]
+    assert saved["destination"] == str(tmp_path / "rel")
+
+
 def test_backup_reports_item_errors_with_exit_1(configured, server):
     server.add_email("A1", RAW_1)
     bad = server.add_email("A1", RAW_2)
