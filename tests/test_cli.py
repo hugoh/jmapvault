@@ -442,6 +442,19 @@ def test_backup_only_rejects_types_no_profile_has(configured, server, extra):
     assert server.downloads == []
 
 
+def test_backup_repair_restores_a_file_verify_reports(configured, destination, server):
+    server.add_email("A1", RAW_1)
+    invoke(configured, "backup")
+    lost = next((destination / "^a1" / "mail" / "objects").rglob("*.eml"))
+    lost.unlink()
+
+    assert "backup --repair" in invoke(configured, "verify").output
+    assert invoke(configured, "backup").exit_code == ExitCode.OK
+    assert not lost.exists()
+    assert invoke(configured, "backup", "--repair").exit_code == ExitCode.OK
+    assert lost.exists()
+
+
 def test_backup_concurrency_override(configured, server):
     server.add_email("A1", RAW_1)
 

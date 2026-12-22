@@ -77,6 +77,7 @@ class SyncContext:
     limiter: anyio.CapacityLimiter
     dry_run: bool
     stats: TypeStats
+    repair: bool = False
 
     def record_error(self, message: str, *, item_id: str | None = None) -> None:
         logger.warning(
@@ -134,8 +135,11 @@ async def run_backup(
     only: set[str] | None,
     dry_run: bool,
     reporter: Reporter,
+    repair: bool = False,
 ) -> RunReport:
     """Run every configured, requested and advertised data type for the chosen accounts.
+
+    With ``repair``, stored items whose files are missing are fetched again.
 
     A dry run takes no lock, never calls ``begin_run`` and writes nothing: it reads an
     existing state.db read-only (immutable) and falls back to an in-memory database
@@ -147,12 +151,12 @@ async def run_backup(
     destination = profile.destination
     if dry_run:
         with _dry_run_state(destination) as state:
-            return await _execute(profile, client, state, only, True, reporter, syncers)
+            return await _execute(profile, client, state, only, True, reporter, syncers, repair)
     with run_lock(destination), StateDB(state_db_path(destination)) as state:
         remove_stale_temp_files(destination)
         run_id = state.begin_run(dry_run=False)
         try:
-            report = await _execute(profile, client, state, only, False, reporter, syncers)
+            report = await _execute(profile, client, state, only, False, reporter, syncers, repair)
         except BaseException as error:
             state.finish_run(
                 run_id,
@@ -186,6 +190,7 @@ async def _execute(
     dry_run: bool,
     reporter: Reporter,
     syncers: Mapping[str, Syncer],
+    repair: bool,
 ) -> RunReport:
     started_at = utc_now()
     reporter.log(f"jmapvault {_app_version()}: starting backup of {profile.user}")
@@ -232,6 +237,7 @@ async def _execute(
             limiter=limiter,
             dry_run=dry_run,
             stats=type_stats,
+            repair=repair,
         )
         try:
             await _run_syncer(syncer, ctx)

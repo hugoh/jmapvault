@@ -465,7 +465,7 @@ jmapvault auth logout                  # oauth2: delete the stored token
 jmapvault discover [--json]
 jmapvault containers [--type T ...] [--json]  # containers and whether backed up
 jmapvault mailboxes [--json]           # containers --type mail
-jmapvault backup [--only TYPES] [--dry-run] [--concurrency N]
+jmapvault backup [--only TYPES] [--dry-run] [--repair] [--concurrency N]
                  [--progress auto|rich|log|none] [--all-profiles]
 jmapvault status
 jmapvault verify [--deep] [--json]     # state vs files; --deep re-hashes
@@ -485,6 +485,8 @@ jmapvault export calendars [--format ics] --output DIR [--account ID] [--force]
   A fatal error in one profile does not stop the others. The exit code is
   the highest of the per-profile codes. It cannot be combined with
   `--profile`.
+- `backup --repair` adds the live items with a missing file to the plan.
+  Ordinary runs do not check, since that means one `stat` per stored file.
 - `backup --dry-run` prints its plan, one line per account and data type, on
   stdout (a rich console); logs and progress stay on stderr.
 - `export` is an on-demand, offline conversion of what is already in the

@@ -177,6 +177,9 @@ def backup(
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="Show what would change; write nothing.")
     ] = False,
+    repair: Annotated[
+        bool, typer.Option("--repair", help="Also fetch again stored items whose files are gone.")
+    ] = False,
     concurrency: Annotated[
         int | None,
         typer.Option(min=1, help="Parallel downloads (overrides the profile)."),
@@ -197,7 +200,7 @@ def backup(
         profile = _load_profile(options)
         _check_selection(requested, [profile])
         raise typer.Exit(
-            _backup_profile(options, profile, requested, concurrency, dry_run, progress)
+            _backup_profile(options, profile, requested, concurrency, dry_run, progress, repair)
         )
     if options.profile_name is not None:
         raise _fail("--all-profiles cannot be combined with --profile")
@@ -210,7 +213,9 @@ def backup(
         Console().print(f"== Profile {name} ==", markup=False, highlight=False)
         profile = config.profiles[name]
         try:
-            code = _backup_profile(options, profile, requested, concurrency, dry_run, progress)
+            code = _backup_profile(
+                options, profile, requested, concurrency, dry_run, progress, repair
+            )
         except typer.Exit as fatal:
             code = fatal.exit_code
         exit_code = max(exit_code, code)
@@ -224,13 +229,16 @@ def _backup_profile(
     concurrency: int | None,
     dry_run: bool,
     progress: ProgressMode,
+    repair: bool,
 ) -> int:
     if concurrency is not None:
         profile = profile.model_copy(update={"concurrency": concurrency})
     reporter = choose_reporter(progress, options.console)
 
     async def run(client: AsyncJMAPClient) -> RunReport:
-        return await run_backup(profile, client, only=requested, dry_run=dry_run, reporter=reporter)
+        return await run_backup(
+            profile, client, only=requested, dry_run=dry_run, reporter=reporter, repair=repair
+        )
 
     try:
         if not dry_run:

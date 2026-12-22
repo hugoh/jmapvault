@@ -19,6 +19,8 @@ def render_verify_report(report: VerifyReport, console: Console) -> None:
         console.print(_checked_table(report))
     for kind, problems in _grouped(report.problems).items():
         console.print(_problem_table(kind, problems))
+    if any(problem.kind == "missing" for problem in report.problems):
+        console.print("Run `jmapvault backup --repair` to fetch the missing files again.")
     console.print(_summary_line(report))
 
 

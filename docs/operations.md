@@ -11,6 +11,11 @@ the others. It cannot be combined with `--profile`.
 at least one profile's with `--all-profiles`) and `--concurrency N`. `verify --deep`
 re-hashes stored content; `verify --json` prints the report as JSON.
 
+If `verify` reports missing files, `backup --repair` fetches them again from
+the server; ordinary runs only look at what changed there. For a corrupt file,
+delete it first, then repair. An item the server no longer has is marked as
+deleted.
+
 ## Pairing with restic or borg
 
 jmapvault keeps a current mirror; use a snapshot tool for history,

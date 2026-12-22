@@ -19,12 +19,13 @@ from jmapvault.syncers.consistency import list_everything
 from jmapvault.syncers.exclusions import (
     ContainerKind,
     Exclusions,
+    excludes,
     plan_exclusions,
     screen_missing,
     summary_parts,
     summary_prefix,
 )
-from jmapvault.syncers.retire import expired_tombstones
+from jmapvault.syncers.retire import expired_tombstones, item_files
 
 MAX_PAGE_SIZE = 500
 
@@ -69,6 +70,24 @@ class PlannedSyncer:
     def extra_ids(self, ctx: SyncContext, exclusions: Exclusions | None) -> list[str]:
         """Stored ids to fetch again although ``/changes`` does not mention them."""
         return []
+
+    def _damaged_ids(self, ctx: SyncContext, exclusions: Exclusions | None) -> list[str]:
+        """Stored ids with a missing file, when repairing; ``/changes`` never lists them.
+
+        Excluded items are left as they are, like everywhere else.
+        """
+        if not ctx.repair:
+            return []
+        damaged = [
+            item.item_id
+            for item in ctx.state.live_items(ctx.account_id, self.kind.object_type)
+            if not all(ctx.store.absolute(path).is_file() for path in item_files(item))
+            and not excludes(exclusions, item.meta.get(self.kind.membership_key))
+        ]
+        ctx.reporter.log(
+            f"{ctx.account_id} {self.data_type}: {len(damaged)} stored items have missing files"
+        )
+        return damaged
 
     async def screen(self, ctx: SyncContext, plan: SyncPlan, exclusions: Exclusions) -> None:
         screened = await screen_missing(
@@ -120,7 +139,13 @@ class PlannedSyncer:
     ) -> SyncPlan:
         pending = ctx.state.pending_ids(ctx.account_id, self.kind.object_type)
         touched = dict.fromkeys(
-            [*pending, *changes.created, *changes.updated, *self.extra_ids(ctx, exclusions)]
+            [
+                *pending,
+                *changes.created,
+                *changes.updated,
+                *self.extra_ids(ctx, exclusions),
+                *self._damaged_ids(ctx, exclusions),
+            ]
         )
         missing: list[str] = []
         refresh: list[str] = []
