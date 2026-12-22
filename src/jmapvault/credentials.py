@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import shlex
 import subprocess
@@ -20,6 +21,8 @@ from keyring.errors import KeyringError, PasswordDeleteError
 
 from jmapvault.config import ProfileConfig
 from jmapvault.errors import CredentialError
+
+logger = logging.getLogger(__name__)
 
 KEYRING_SERVICE = "jmapvault"
 OAUTH_KEYRING_SERVICE = "jmapvault-oauth"
@@ -44,18 +47,25 @@ def _keyring_names(profile: ProfileConfig) -> list[str]:
     return list(dict.fromkeys([keyring_username(profile), profile.user]))
 
 
-def resolve_secret(profile: ProfileConfig) -> str:
+def resolve_secret(profile: ProfileConfig, *, use_env: bool = True) -> str:
+    """The profile's secret. ``use_env=False`` ignores the environment variable, which
+    belongs to one login and must not be sent to every server when several run."""
     env_var = TOKEN_ENV_VAR if profile.auth == "bearer" else PASSWORD_ENV_VAR
     secret = os.environ.get(env_var)
-    if secret:
+    if secret and use_env:
         return secret
+    if secret:
+        logger.warning(
+            "%s is ignored for %s: it cannot be shared by several profiles", env_var, profile.user
+        )
     if profile.password_command:
         return _run_password_command(profile.password_command)
     secret = _read_keyring(profile)
     if secret:
         return secret
+    from_env = f"set {env_var}, " if use_env else ""
     raise CredentialError(
-        f"no credential found for {profile.user}: set {env_var}, configure "
+        f"no credential found for {profile.user}: {from_env}configure "
         "password_command, or run `jmapvault init --store-in-keyring`"
     )
 
@@ -174,10 +184,10 @@ def _refresher(grant: StoredGrant):
     return refresh
 
 
-def build_auth(profile: ProfileConfig) -> httpx.Auth:
+def build_auth(profile: ProfileConfig, *, use_env: bool = True) -> httpx.Auth:
     if profile.auth == "oauth2":
         return _build_oauth2_auth(profile)
-    secret = resolve_secret(profile)
+    secret = resolve_secret(profile, use_env=use_env)
     if profile.auth == "bearer":
         return BearerAuth(secret)
     return BasicAuth(profile.user, secret)

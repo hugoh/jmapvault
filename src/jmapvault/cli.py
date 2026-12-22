@@ -208,13 +208,14 @@ def backup(
     if not config.profiles:
         raise _fail("no profiles configured; run `jmapvault init`")
     _check_selection(requested, list(config.profiles.values()))
+    use_env = len(config.profiles) == 1
     exit_code = ExitCode.OK
     for name in sorted(config.profiles):
         Console().print(f"== Profile {name} ==", markup=False, highlight=False)
         profile = config.profiles[name]
         try:
             code = _backup_profile(
-                options, profile, requested, concurrency, dry_run, progress, repair
+                options, profile, requested, concurrency, dry_run, progress, repair, use_env
             )
         except typer.Exit as fatal:
             code = fatal.exit_code
@@ -230,6 +231,7 @@ def _backup_profile(
     dry_run: bool,
     progress: ProgressMode,
     repair: bool,
+    use_env: bool = True,
 ) -> int:
     if concurrency is not None:
         profile = profile.model_copy(update={"concurrency": concurrency})
@@ -244,7 +246,7 @@ def _backup_profile(
         if not dry_run:
             ensure_meta(profile.destination, server=profile.server, user=profile.user)
         with reporter:
-            report = _connect_and_run(profile, run)
+            report = _connect_and_run(profile, run, use_env=use_env)
     except (OSError, sqlite3.Error) as error:
         raise _fail_unexpected(error) from error
     except JmapvaultError as error:
@@ -580,10 +582,13 @@ def _with_session[T](options: Options, use: Callable[[Session], T]) -> T:
 
 
 def _connect_and_run[T](
-    profile: ProfileConfig, use: Callable[[AsyncJMAPClient], Awaitable[T]]
+    profile: ProfileConfig,
+    use: Callable[[AsyncJMAPClient], Awaitable[T]],
+    *,
+    use_env: bool = True,
 ) -> T:
     try:
-        auth = build_auth(profile)
+        auth = build_auth(profile, use_env=use_env)
         return anyio.run(_in_client, profile, auth, use)
     except JmapvaultError as error:
         raise _fail(str(error)) from error

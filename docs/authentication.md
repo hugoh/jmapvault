@@ -2,7 +2,9 @@
 
 Credentials are resolved in this order: the `JMAPVAULT_PASSWORD` environment
 variable (`JMAPVAULT_TOKEN` when `auth = "bearer"`), then `password_command`,
-then the keyring. Secrets are never written to the backup directory.
+then the keyring. `backup --all-profiles` ignores the two variables when there
+are several profiles, so one server's secret is never sent to another; use
+`password_command` or the keyring there. Secrets are never written to the backup directory.
 
 `init --store-in-keyring` stores the secret in the system keyring (service
 `jmapvault`, username `<user>@<server host>`, or just `<user>` when the

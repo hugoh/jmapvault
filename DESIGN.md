@@ -104,7 +104,8 @@ in [docs/configuration.md](docs/configuration.md), with a commented example in
 [examples/config.toml](examples/config.toml).
 
 Credential resolution order: `JMAPVAULT_PASSWORD` / `JMAPVAULT_TOKEN` env var →
-`password_command` → keyring. Secrets are never written to the backup
+`password_command` → keyring; with several profiles, `--all-profiles` skips
+the environment. Secrets are never written to the backup
 directory or logs. Keyring entries are named `<user>@<server host>`
 (`credentials.keyring_username`), or `<user>` without a `server`, so one
 login on two servers keeps two secrets; an entry under the bare `user`, as
