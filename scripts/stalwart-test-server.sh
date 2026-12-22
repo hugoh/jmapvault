@@ -5,7 +5,8 @@ set -euo pipefail
 
 CONTAINER_BIN="${CONTAINER_BIN:-container}"
 NAME="${JMAPVAULT_IT_CONTAINER:-jmapvault-stalwart-test}"
-IMAGE="${JMAPVAULT_IT_IMAGE:-docker.io/stalwartlabs/stalwart:latest}"
+# Pinned so a run is reproducible; the tag is informative, the digest decides.
+IMAGE="${JMAPVAULT_IT_IMAGE:-ghcr.io/stalwartlabs/stalwart:v1.3.0@sha256:cacbe5805cbf152002b1824421062b068e3940f5a55f329545f6caf078190f65}"
 PORT="${JMAPVAULT_IT_PORT:-18080}"
 ADMIN_USER="admin"
 ADMIN_PASSWORD="${JMAPVAULT_IT_ADMIN_PASSWORD:-itadminpass123}"
@@ -13,12 +14,21 @@ HOSTNAME_FQDN="mail.itest.local"
 DOMAIN="itest.local"
 URL="http://127.0.0.1:${PORT}"
 
+# Prints one container name per line; docker and podman have no `ls` command and
+# put the name last.
+names() {
+  case "$(basename "$CONTAINER_BIN")" in
+    docker | podman) "$CONTAINER_BIN" ps --format '{{.Names}}' "$@" ;;
+    *) "$CONTAINER_BIN" ls "$@" | awk '{ print $1 }' ;;
+  esac 2>/dev/null
+}
+
 is_running() {
-  "$CONTAINER_BIN" ls 2>/dev/null | awk -v name="$NAME" '$1 == name { found = 1 } END { exit !found }'
+  names | grep -qxF "$NAME"
 }
 
 exists() {
-  "$CONTAINER_BIN" ls -a 2>/dev/null | awk -v name="$NAME" '$1 == name { found = 1 } END { exit !found }'
+  names -a | grep -qxF "$NAME"
 }
 
 jmap_call() {

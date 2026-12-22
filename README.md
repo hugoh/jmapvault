@@ -44,8 +44,8 @@ hk check        # lint and format checks; hk fix to apply fixes
 ```
 
 Unit tests mock JMAP over HTTP and never touch a real server. Integration
-tests against a Stalwart server are being added; `scripts/stalwart-test-server.sh`
-starts one. See [DESIGN.md](https://github.com/hugoh/jmapvault/blob/main/DESIGN.md) for design decisions.
+tests run against a Stalwart server, in CI and locally:
+`scripts/stalwart-test-server.sh` starts one. See [DESIGN.md](https://github.com/hugoh/jmapvault/blob/main/DESIGN.md) for design decisions.
 
 ## License
 

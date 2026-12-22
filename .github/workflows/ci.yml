@@ -35,13 +35,35 @@ jobs:
     with:
       pre-hk: uv sync --locked
 
+  integration:
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      CONTAINER_BIN: docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: hugoh/gh-workflows/setup@dc88449107d4f550eba9b0dfd4ce8988d0c4a3f1 # v1.42.3
+
+      - name: Start Stalwart
+        run: scripts/stalwart-test-server.sh start
+
+      - name: Run the integration tests
+        run: |
+          eval "$(scripts/stalwart-test-server.sh env)"
+          uv run --locked pytest -m integration tests/integration -v
+
   # The single required status check, and the only thing `release` waits for.
   # Every job that must pass before merging or releasing goes in `needs`;
   # jobs that only run after it are downstream and must not be listed here.
-  # hk's `ci` profile already runs the repo's tests.
+  # hk's `ci` profile already runs the repo's unit tests.
   ci-gate:
     if: always()
-    needs: [hk]
+    needs: [hk, integration]
     timeout-minutes: 2
     runs-on: ubuntu-latest
     permissions: {}
