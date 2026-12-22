@@ -668,7 +668,7 @@ def test_backup_all_profiles_sends_each_server_only_its_own_secret(
         "alice@example.com:pw-alice@example.com",
         "bob@example.com:pw-bob@example.com",
     }
-    assert "JMAPVAULT_PASSWORD is ignored" in " ".join(result.output.split())
+    assert "JMAPVAULT_PASSWORD and JMAPVAULT_TOKEN are ignored" in " ".join(result.output.split())
 
 
 def test_backup_all_profiles_uses_the_environment_for_a_single_profile(configured, server):

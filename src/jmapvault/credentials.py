@@ -59,7 +59,9 @@ def resolve_secret(profile: ProfileConfig, *, use_env: bool = True) -> str:
         return secret
     if secret:
         logger.warning(
-            "%s is ignored for %s: it cannot be shared by several profiles", env_var, profile.user
+            "JMAPVAULT_PASSWORD and JMAPVAULT_TOKEN are ignored for %s: "
+            "they cannot be shared by several profiles",
+            profile.user,
         )
     if profile.password_command:
         return _run_password_command(profile.password_command)

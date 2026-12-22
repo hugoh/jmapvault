@@ -409,6 +409,7 @@ async def test_unreachable_token_endpoint_is_retried_not_fatal(fake_keyring, tmp
         }
     )
     auth = build_auth(profile)
+    assert isinstance(auth, OAuth2Auth)
     async with await connect(profile, auth) as client:
         auth._token = OAuth2Token("access-1", refresh_token="refresh-1", expires_at=1.0)
 

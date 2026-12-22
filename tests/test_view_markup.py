@@ -2,6 +2,7 @@
 
 import io
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from rich.console import Console
@@ -62,7 +63,7 @@ def run_report(text, console):
 
 
 def status(text, console):
-    with StateDB(":memory:") as db:
+    with StateDB(Path(":memory:")) as db:
         db.add_pending("A1", "Email", "e1", text)
         run_id = db.begin_run(dry_run=False)
         db.finish_run(run_id, exit_code=1, stats={}, errors=[{"message": text}])
