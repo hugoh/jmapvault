@@ -230,7 +230,12 @@ class ObjectSyncer(PlannedSyncer):
 
     @staticmethod
     def _remove_relocated(ctx: SyncContext, existing: Item | None, files: list[str]) -> None:
-        if existing is None or existing.deleted_at is not None:
+        """Delete files recorded for the item that it no longer uses.
+
+        This includes a tombstoned item coming back elsewhere: recording the new files
+        drops the last reference to the old ones, so no purge would find them.
+        """
+        if existing is None:
             return
         for stale in set(item_files(existing)) - set(files):
             ctx.store.delete_file(stale)

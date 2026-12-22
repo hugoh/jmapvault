@@ -247,3 +247,36 @@ async def test_calendars_skipped_when_capability_not_advertised(pim, destination
 
     assert "A1/calendars" not in report.stats
     assert not any(name.startswith(("Calendar", "CalendarEvent")) for name in pim.methods_called())
+
+
+async def test_event_back_from_an_excluded_calendar_leaves_no_old_files(pim, destination):
+    first, _ = seed(pim)
+    await backup(profile_for(destination, allow_delete=True))
+    excluding = profile_for(
+        destination, allow_delete=True, calendars={"exclude_calendars": ["Personal"]}
+    )
+    await backup(excluding)
+    old = destination / f"^a1/calendars/cal1/{first}.json"
+    assert old.exists()
+
+    pim.update_event("A1", first, calendarIds={"cal2": True})
+    await backup(excluding)
+
+    assert (destination / f"^a1/calendars/cal2/{first}.json").exists()
+    assert list(old.parent.iterdir()) == []
+
+
+async def test_enabling_allow_delete_purges_the_trash(pim, destination):
+    first, second = seed(pim)
+    await backup(profile_for(destination))
+    pim.destroy_event("A1", first)
+    await backup(profile_for(destination))
+    trashed = destination / f"^a1/.trash/calendars/cal1/{first}.json"
+    assert trashed.exists()
+
+    await backup(profile_for(destination, allow_delete=True, delete_grace_days=0))
+
+    assert not trashed.exists()
+    assert not trashed.with_suffix(".ics").exists()
+    assert item(destination, first) is None
+    assert (destination / f"^a1/calendars/cal2/{second}.json").exists()
