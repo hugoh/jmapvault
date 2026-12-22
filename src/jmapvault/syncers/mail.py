@@ -14,7 +14,7 @@ from jmapvault.errors import AuthenticationFailed, reraise_if_authentication_fai
 from jmapvault.retry import download_blob_to
 from jmapvault.state import Item
 from jmapvault.store import atomic_write_json, atomic_write_jsonl
-from jmapvault.syncers.consistency import ItemOutcome, settle_pending
+from jmapvault.syncers.consistency import ItemOutcome, fetch_objects, settle_pending
 from jmapvault.syncers.exclusions import (
     ContainerKind,
     Exclusions,
@@ -163,20 +163,9 @@ class MailSyncer(PlannedSyncer):
     async def _refresh_batch(
         self, ctx: SyncContext, email_ids: list[str], outcome: ItemOutcome
     ) -> None:
-        try:
-            response = await ctx.client.call(
-                "Email/get",
-                {"ids": email_ids, "properties": MUTABLE_PROPERTIES},
-                account_id=ctx.account_id,
-            )
-        except JMAPError as error:
-            reraise_if_authentication_failure(error)
-            outcome.fail_batch(ctx, email_ids, describe_error(error))
-            ctx.reporter.advance(self.data_type, len(email_ids))
-            return
-        outcome.gone.update(response.not_found)
+        fetched = await fetch_objects(ctx, EMAIL_STATE, email_ids, outcome, MUTABLE_PROPERTIES)
         with ctx.state.transaction():
-            for email in response.items:
+            for email in fetched.items:
                 assert email.id is not None
                 if self._refresh_meta(ctx, email):
                     ctx.stats.updated += 1
@@ -262,20 +251,9 @@ class MailSyncer(PlannedSyncer):
         async with sender:
             for start in range(0, len(email_ids), page_size):
                 page = email_ids[start : start + page_size]
-                try:
-                    response = await ctx.client.call(
-                        "Email/get",
-                        {"ids": page, "properties": EMAIL_PROPERTIES},
-                        account_id=ctx.account_id,
-                    )
-                except JMAPError as error:
-                    reraise_if_authentication_failure(error)
-                    outcome.fail_batch(ctx, page, describe_error(error))
-                    ctx.reporter.advance(self.data_type, len(page))
-                    continue
-                outcome.gone.update(response.not_found)
-                ctx.reporter.advance(self.data_type, len(response.not_found))
-                for email in response.items:
+                fetched = await fetch_objects(ctx, EMAIL_STATE, page, outcome, EMAIL_PROPERTIES)
+                ctx.reporter.advance(self.data_type, len(fetched.not_found) + fetched.failed)
+                for email in fetched.items:
                     if excludes(exclusions, email.mailbox_ids):
                         ctx.stats.excluded += 1
                         ctx.reporter.advance(self.data_type)

@@ -17,7 +17,7 @@ from jmapvault.engine import Plan, SyncContext, describe_error
 from jmapvault.errors import reraise_if_authentication_failure
 from jmapvault.state import Item
 from jmapvault.store import json_bytes, write_bytes_if_changed
-from jmapvault.syncers.consistency import ItemOutcome, settle_pending
+from jmapvault.syncers.consistency import ItemOutcome, fetch_objects, settle_pending
 from jmapvault.syncers.exclusions import (
     Exclusions,
     excludes,
@@ -151,20 +151,10 @@ class ObjectSyncer(PlannedSyncer):
         outcome: ItemOutcome,
         exclusions: Exclusions | None,
     ) -> None:
-        try:
-            response = await ctx.client.call(
-                f"{self.kind.object_type}/get", {"ids": object_ids}, account_id=ctx.account_id
-            )
-        except JMAPError as error:
-            reraise_if_authentication_failure(error)
-            outcome.fail_batch(ctx, object_ids, describe_error(error))
-            ctx.reporter.advance(self.data_type, len(object_ids))
-            return
-        not_found = response.not_found or []
-        outcome.gone.update(not_found)
-        ctx.reporter.advance(self.data_type, len(not_found))
+        fetched = await fetch_objects(ctx, self.kind.object_type, object_ids, outcome)
+        ctx.reporter.advance(self.data_type, len(fetched.not_found) + fetched.failed)
         stored: list[tuple[str, str, str, dict[str, Any]]] = []
-        for obj in response.items:
+        for obj in fetched.items:
             assert obj.id is not None
             wire = obj.to_wire()
             if excludes(exclusions, wire.get(self.kind.membership_key)):

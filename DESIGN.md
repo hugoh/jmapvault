@@ -558,6 +558,10 @@ Exit codes: `0` success, `1` completed with item errors, `2` fatal
 - Per-item failures (bad blob, malformed object, a failed `/get` batch) are
   reported and recorded in `pending`; the type's state still advances and
   the next run retries them first.
+- `jmaplib` refuses a whole `/get` response when one object holds invalid JSON
+  text (an unpaired surrogate in a subject). `consistency.fetch_objects`
+  splits such a batch in halves until the bad object is alone, so only that
+  one goes to `pending`. Other errors fail the batch as a whole.
 - Per-type failures (`/changes` or `/query` method error) stop that type,
   not the run, and leave its state unchanged.
 - Authentication failures are fatal. A 401 on an API call or blob download
