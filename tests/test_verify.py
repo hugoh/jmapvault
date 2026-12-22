@@ -288,6 +288,16 @@ def test_mail_index_with_wrong_sha_is_stale(backup):
     assert kinds(backup.verify()) == ["index-stale"]
 
 
+@pytest.mark.parametrize("separator", ["\u2028", "\u2029", "\x85", "\x0b", "\x1c", "\r"])
+def test_mail_index_with_a_line_separator_in_a_subject_is_fine(backup, separator):
+    relpath = backup.add_mail("e1", b"one")
+    digest = Path(relpath).stem
+    index = backup.destination / backup.store.mail_index_path(ACCOUNT)
+    atomic_write_jsonl(index, [{"id": "e1", "sha256": digest, "subject": f"a{separator}b"}])
+
+    assert verify_backup(backup.destination, deep=False).problems == []
+
+
 def test_unparsable_mail_index_is_stale(backup):
     backup.add_mail("e1", b"one")
     backup.write(backup.store.mail_index_path(ACCOUNT), b"{not json\n")

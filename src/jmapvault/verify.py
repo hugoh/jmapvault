@@ -189,7 +189,9 @@ class _Verifier:
     @staticmethod
     def _index_problem(path: Path, expected: dict[str, str | None]) -> str | None:
         try:
-            rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+            # Not str.splitlines(), which also splits on U+2028 or U+0085 inside a subject.
+            with path.open(encoding="utf-8") as lines:
+                rows = [json.loads(line) for line in lines if line.strip()]
             listed = {row["id"]: row.get("sha256") for row in rows}
         except FileNotFoundError:
             return "index.jsonl is missing"
