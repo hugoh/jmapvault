@@ -194,7 +194,8 @@ encoded form. Mail object paths use lowercase SHA-256 hex and are unaffected.
   its SHA-256. JMAP messages are immutable, so the file never changes.
 - An email in several mailboxes is stored once; mailbox membership and
   keywords live in `state.db` and `index.jsonl`.
-- Identical messages across accounts dedup naturally.
+- Identical messages dedup within an account. Each account has its own object
+  tree, so a message in two accounts is stored twice; restic or borg dedup it.
 - `index.jsonl` (id, sha256, mailboxIds, keywords, receivedAt, size, subject,
   from) is a human/grep-friendly mirror of the state DB, rewritten atomically
   at the end of a run that changed mail, so the backup is usable without our
