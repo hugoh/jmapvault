@@ -83,3 +83,7 @@ src = ["src", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.uv]
+# Skip versions published in the last 7 days, indirect dependencies included.
+exclude-newer = "7 days"
