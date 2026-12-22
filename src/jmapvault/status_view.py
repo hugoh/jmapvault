@@ -2,6 +2,7 @@ from rich.console import Console
 from rich.table import Table
 
 from jmapvault.state import StateDB
+from jmapvault.tables import add_plain_row
 
 RECENT_RUNS = 5
 RECENT_ERRORS = 20
@@ -24,7 +25,8 @@ def _render_runs(state_db: StateDB, console: Console) -> None:
     for column in ("Started", "Finished", "Dry run", "Exit", "Errors"):
         table.add_column(column)
     for run in runs:
-        table.add_row(
+        add_plain_row(
+            table,
             run.started_at,
             run.finished_at or "running/crashed",
             "yes" if run.dry_run else "no",
@@ -55,7 +57,8 @@ def _render_counts(state_db: StateDB, console: Console) -> None:
         table.add_column(column)
     for key in keys:
         row = states.get(key)
-        table.add_row(
+        add_plain_row(
+            table,
             *key,
             str(live.get(key, 0)),
             str(tombstones.get(key, 0)),
@@ -74,7 +77,8 @@ def _render_pending(state_db: StateDB, console: Console) -> None:
     for column in ("Account", "Type", "Item", "Attempts", "Last attempt", "Last error"):
         table.add_column(column)
     for item in pending[:LISTED_PENDING]:
-        table.add_row(
+        add_plain_row(
+            table,
             item.account_id,
             item.data_type,
             item.item_id,
@@ -98,7 +102,8 @@ def _render_errors(state_db: StateDB, console: Console) -> None:
     for column in ("Run", "Account", "Type", "Item", "Message"):
         table.add_column(column)
     for started_at, error in errors:
-        table.add_row(
+        add_plain_row(
+            table,
             started_at,
             str(error.get("account") or "-"),
             str(error.get("data_type") or "-"),
