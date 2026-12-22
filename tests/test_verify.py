@@ -1,5 +1,6 @@
 import hashlib
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -124,13 +125,41 @@ def test_missing_secondary_file_is_reported(backup):
     assert [(p.kind, p.path) for p in report.problems] == [("missing", files[1])]
 
 
-def test_tombstoned_items_may_lack_files(backup):
-    relpath = backup.add_mail("e1", b"hello")
+def test_lost_email_kept_after_deletion_is_an_error(backup):
+    relpath = backup.add_mail("e1", b"kept")
     backup.db.tombstone_items(ACCOUNT, "Email", ["e1"])
-    (backup.destination / relpath).unlink()
-    backup.write_mail_index()
+    assert "missing-deleted" not in kinds(verify_backup(backup.destination, deep=True))
 
-    assert backup.verify().problems == []
+    (backup.destination / relpath).unlink()
+
+    report = verify_backup(backup.destination, deep=False)
+    assert kinds(report, "error") == ["missing-deleted"]
+    assert report.exit_code == 1
+
+
+def test_emptied_trash_is_only_a_warning(backup):
+    files = backup.add_contact("c1", b"{}", vcf=True)
+    backup.db.tombstone_items(ACCOUNT, "ContactCard", ["c1"])
+    for relpath in files:
+        backup.store.move_to_trash(relpath)
+    assert verify_backup(backup.destination, deep=True).problems == []
+
+    shutil.rmtree(backup.destination / "^a1/.trash")
+
+    report = verify_backup(backup.destination, deep=True)
+    assert kinds(report, "warning") == ["missing-deleted", "missing-deleted"]
+    assert report.exit_code == 0
+
+
+def test_deep_detects_corruption_in_the_trash(backup):
+    path = backup.add_contact("c1", b"{}")[0]
+    backup.db.tombstone_items(ACCOUNT, "ContactCard", ["c1"])
+    trashed = backup.store.move_to_trash(path)
+    (backup.destination / trashed).write_bytes(b"damaged")
+
+    report = verify_backup(backup.destination, deep=True)
+
+    assert [(p.kind, p.path) for p in report.problems] == [("corrupt", trashed)]
 
 
 def test_shallow_verify_ignores_corruption(backup):
