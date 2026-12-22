@@ -703,6 +703,29 @@ def test_backup_all_profiles_newer_state_db_does_not_stop_others(
     assert len(list((destination / "^a1" / "mail" / "objects").rglob("*.eml"))) == 1
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["status"],
+        ["verify"],
+        ["backup", "--dry-run"],
+        ["export", "contacts", "--output", "unused"],
+    ],
+)
+def test_newer_state_db_is_refused(configured, destination, server, command):
+    with StateDB(state_db_path(destination)):
+        pass
+    connection = sqlite3.connect(state_db_path(destination))
+    connection.execute("PRAGMA user_version = 99")
+    connection.close()
+
+    result = invoke(configured, *command)
+
+    assert result.exit_code == ExitCode.FATAL
+    assert isinstance(result.exception, SystemExit)
+    assert "upgrade jmapvault" in result.output
+
+
 def test_backup_all_profiles_exit_code_is_the_maximum(configured, tmp_path, server):
     add_second_profile(configured, tmp_path, name="a")
     bad = server.add_email("A1", RAW_1)

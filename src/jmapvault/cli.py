@@ -295,6 +295,8 @@ def status(ctx: typer.Context) -> None:
             render_status(db, console)
     except (OSError, sqlite3.Error) as error:
         raise _fail_unexpected(error) from error
+    except JmapvaultError as error:
+        raise _fail(str(error)) from error
 
 
 @app.command()
