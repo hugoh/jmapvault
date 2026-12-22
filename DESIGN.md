@@ -30,7 +30,7 @@ Command: `jmapvault` (short alias `jvault`). License: AGPL-3.0 (inherited from
 ```text
 cli (Typer)
  └── commands: init, discover, containers, backup, status, verify, export
-      ├── config      pydantic-settings + TOML, credential resolution
+      ├── config      pydantic + TOML, credential resolution
       ├── session     jmaplib AsyncJMAPClient, capability discovery
       ├── engine      orchestrates per-type syncers, concurrency, errors
       │    └── syncers  mail, contacts, calendars, sieve, settings
@@ -85,7 +85,7 @@ split automatically.
 | Logging | stdlib `logging` + `rich.logging.RichHandler`; `--log-format json` for scheduled runs | |
 | Retries | `jmaplib` `RetryPolicy` (API calls), `stamina` (blob downloads only) | jmaplib's client does not retry downloads; both use the profile's `retries` settings. |
 | Concurrency | `anyio` task groups + `CapacityLimiter` | |
-| Config | `pydantic-settings`, `tomllib` | Env var overrides (`JMAPVAULT_*`). |
+| Config | `pydantic`, `tomllib`, `tomlkit` | `tomlkit` edits the file in place, keeping comments. Only the config path and the secret can come from the environment. |
 | Secrets | `keyring`, `password_command`, env var | |
 | iCalendar export | `icalendar` | |
 | vCard export | in-house JSContact → vCard 4 mapping (RFC 9555) | Narrow scope; add a library if one emerges. |
