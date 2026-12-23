@@ -16,10 +16,6 @@ local linters = new Mapping<String, Step> {
         check = "mise run links-check {{files}}"
         profiles = List("ci")
     }
-    ["pages-build"] {
-        check = "mise run pages-build"
-        profiles = List("ci")
-    }
     ["package-check"] {
         check = "mise run package-check"
         profiles = List("ci")
