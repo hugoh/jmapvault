@@ -1,3 +1,4 @@
+import copy
 import logging
 import sqlite3
 import sys
@@ -234,7 +235,7 @@ def _backup_profile(
     use_env: bool = True,
 ) -> int:
     if concurrency is not None:
-        profile = profile.model_copy(update={"concurrency": concurrency})
+        profile = copy.replace(profile, concurrency=concurrency)
     reporter = choose_reporter(progress, options.console)
 
     async def run(client: AsyncJMAPClient) -> RunReport:

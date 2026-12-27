@@ -1,3 +1,4 @@
+import copy
 import json
 import logging
 import os
@@ -145,7 +146,7 @@ class KeyringTokenStore:
         grant = self.load()
         if grant is None:
             raise CredentialError(f"no stored OAuth grant for {self._user}; {LOGIN_HINT}")
-        self.write(StoredGrant(grant.client_id, grant.issuer, token))
+        self.write(copy.replace(grant, token=token))
 
     def delete(self) -> bool:
         """Delete the token under every name it may be stored as; whether any was."""
