@@ -4,6 +4,7 @@ import os
 import pytest
 
 from jmapvault.export import ExportError, ExportFormat, export_mail
+from jmapvault.store import CompressionUnavailableError
 from tests.export_helpers import (
     CHILD,
     INBOX,
@@ -259,3 +260,13 @@ def test_unknown_account_is_fatal(backup, destination, output):
 def test_export_needs_a_state_db(tmp_path, output):
     with pytest.raises(ExportError, match=r"state\.db"):
         export_mail(tmp_path / "empty", output, ExportFormat.maildir)
+
+
+def test_compressed_mail_without_zstandard_is_refused(backup, destination, output, monkeypatch):
+    backup.email("e1", RAW, mailboxes=["m-inbox"], compress=True)
+    monkeypatch.setattr("jmapvault.store._zstandard", lambda: None)
+
+    with pytest.raises(CompressionUnavailableError):
+        export_mail(destination, output, ExportFormat.maildir)
+
+    assert not output.exists()

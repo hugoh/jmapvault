@@ -23,7 +23,7 @@ from jmapvault.export.common import (
 )
 from jmapvault.export.containers import Container, ContainerTree
 from jmapvault.state import Item
-from jmapvault.store import TEMP_SUFFIX, ZSTD_SUFFIX
+from jmapvault.store import TEMP_SUFFIX, ZSTD_SUFFIX, require_readable, require_zstandard
 from jmapvault.syncers.mail import EMAIL_STATE
 
 INBOX_ROLE = "inbox"
@@ -83,8 +83,8 @@ def export_mail(
     tree = ContainerTree(destination, account_id, "mail", "mailboxes", referenced)
     selectors = list(mailboxes)
     chosen = tree.select(selectors) if selectors else tree.containers
+    require_readable(item.path for item in emails)
     prepare_output(output, destination, force=force)
-
     by_mailbox: dict[str, list[_Message]] = defaultdict(list)
     for item in emails:
         message = _Message(item, parse_timestamp(item.meta.get("receivedAt"), item.first_seen))
@@ -219,9 +219,7 @@ class _Exporter:
         path = safe_path(self.destination, message.item.path)
         raw = path.read_bytes()
         if path.name.endswith(ZSTD_SUFFIX):
-            import zstandard
-
-            raw = zstandard.ZstdDecompressor().stream_reader(raw).read()
+            raw = require_zstandard().ZstdDecompressor().stream_reader(raw).read()
         actual = hashlib.sha256(raw).hexdigest()
         if message.item.sha256 and actual != message.item.sha256:
             raise ValueError(f"content hash is {actual}, expected {message.item.sha256}")

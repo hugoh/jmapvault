@@ -6,9 +6,10 @@ from pathlib import Path
 import pytest
 import zstandard
 
+from jmapvault import store
 from jmapvault.lock import run_lock
 from jmapvault.state import StateDB, state_db_path
-from jmapvault.store import Store, atomic_write_jsonl
+from jmapvault.store import CompressionUnavailableError, Store, atomic_write_jsonl
 from jmapvault.verify import Problem, verify_backup
 from tests.mail_helpers import put_bytes
 
@@ -378,3 +379,14 @@ def test_ids_differing_only_in_case_verify_clean_and_orphans_report_decoded_acco
 
     assert kinds(report) == ["orphan"]
     assert report.problems[0].account_id == ACCOUNT
+
+
+def test_deep_without_zstandard_is_refused_rather_than_reported_as_corruption(backup, monkeypatch):
+    backup.add_mail("e1", b"one", compress=True)
+    backup.write_mail_index()
+    monkeypatch.setattr(store, "_zstandard", lambda: None)
+
+    with pytest.raises(CompressionUnavailableError, match="zstandard"):
+        backup.verify(deep=True)
+
+    assert verify_backup(backup.destination, deep=False).problems == []

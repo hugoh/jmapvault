@@ -66,10 +66,17 @@ def require_zstandard() -> Any:
     zstandard = _zstandard()
     if zstandard is None:
         raise CompressionUnavailableError(
-            "zstd compression requested but the 'zstandard' package is missing; "
+            "zstd-compressed messages need the 'zstandard' package, which is missing; "
             "install jmapvault[zstd]"
         )
     return zstandard
+
+
+def require_readable(paths: Iterable[str]) -> None:
+    """Fail early when stored files are compressed and cannot be read here, so that
+    a missing package is never mistaken for a corrupt file."""
+    if any(path.endswith(ZSTD_SUFFIX) for path in paths):
+        require_zstandard()
 
 
 def _fsync_directory(directory: Path) -> None:
