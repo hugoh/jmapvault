@@ -26,8 +26,8 @@ from jmapvault.syncers.mail import EMAIL_STATE
 from jmapvault.syncers.retire import item_files
 
 CONTAINER_INDEXES = {
-    "contacts": {"addressbooks.json"},
-    "calendars": {"calendars.json"},
+    "contacts": {"addressbooks.json", "addressbooks-removed.json"},
+    "calendars": {"calendars.json", "calendars-removed.json"},
     "sieve": {"scripts.json"},
 }
 DATA_AREAS = ("mail/objects", "contacts", "calendars", "sieve")
@@ -137,8 +137,9 @@ class _Verifier:
                     path=relpath,
                     **identity,
                 )
-        if self.deep and present and item.sha256:
-            self._check_hash(item, item.path, identity)
+        if self.deep and present:
+            for relpath, expected in _hashed_files(item).items():
+                self._check_hash(item, relpath, expected, identity)
 
     def _check_deleted_item(self, item: Item) -> None:
         """An item deleted on the server is kept until purged, in place or in ``.trash/``.
@@ -147,6 +148,7 @@ class _Verifier:
         ``.trash/`` by hand is a reasonable thing to do.
         """
         identity = {"data_type": item.data_type, "item_id": item.item_id}
+        hashes = _hashed_files(item)
         for relpath in item_files(item):
             candidates = (relpath, self.store.trash_path(relpath))
             kept = next((p for p in candidates if self.store.absolute(p).is_file()), None)
@@ -159,17 +161,19 @@ class _Verifier:
                     path=relpath,
                     **identity,
                 )
-            elif self.deep and relpath == item.path and item.sha256:
-                self._check_hash(item, kept, identity)
+            elif self.deep and relpath in hashes:
+                self._check_hash(item, kept, hashes[relpath], identity)
 
-    def _check_hash(self, item: Item, relpath: str, identity: dict[str, str]) -> None:
+    def _check_hash(
+        self, item: Item, relpath: str, expected: str, identity: dict[str, str]
+    ) -> None:
         try:
             actual = _content_sha256(self.store.absolute(relpath))
         except Exception as error:
             actual, reason = None, f"unreadable: {error}"
         else:
-            reason = f"sha256 is {actual}, expected {item.sha256}"
-        if actual != item.sha256:
+            reason = f"sha256 is {actual}, expected {expected}"
+        if actual != expected:
             self._add("corrupt", "error", item.account_id, reason, path=relpath, **identity)
 
     def _check_mail_indexes(self, live: list[Item]) -> None:
@@ -245,6 +249,12 @@ class _Verifier:
                 "file is not referenced by state.db",
                 path=relpath,
             )
+
+
+def _hashed_files(item: Item) -> dict[str, str]:
+    """The item's files whose content hash is recorded: its own and its blobs."""
+    hashes = {blob["path"]: blob["sha256"] for blob in (item.meta.get("blobs") or {}).values()}
+    return {item.path: item.sha256, **hashes} if item.sha256 else hashes
 
 
 def _account_id(directory_name: str) -> str:

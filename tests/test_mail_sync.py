@@ -33,7 +33,16 @@ async def test_full_sync_writes_blobs_index_mailboxes_items_and_state(server, de
 
     mailboxes = json.loads((destination / "^a1/mail/mailboxes.json").read_text())
     assert {m["id"] for m in mailboxes} == {"inbox", "archive"}
-    assert set(mailboxes[0]) == {"id", "name", "parentId", "role", "sortOrder"}
+    assert set(mailboxes[0]) == {
+        "id",
+        "name",
+        "parentId",
+        "role",
+        "sortOrder",
+        "isSubscribed",
+        "myRights",
+        "shareWith",
+    }
 
     index = [
         json.loads(line) for line in (destination / "^a1/mail/index.jsonl").read_text().splitlines()

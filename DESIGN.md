@@ -21,15 +21,15 @@ Command: `jmapvault` (short alias `jvault`). License: AGPL-3.0 (inherited from
 
 ## Non-goals (v1)
 
-- Two-way sync. The server is the source of truth; we never write to it.
-- Restore. The native JSON formats are kept so restore can be added later.
+- Two-way sync. The server is the source of truth; only an explicit `restore
+  --apply` writes to it.
 - Our own dedup / encryption / snapshot history. Delegate to restic or borg.
 
 ## Architecture
 
 ```text
 cli (Typer)
- └── commands: init, discover, containers, backup, status, verify, export
+ └── commands: init, discover, containers, backup, status, verify, export, restore
       ├── config      pydantic + TOML, credential resolution
       ├── session     jmaplib AsyncJMAPClient, capability discovery
       ├── engine      orchestrates per-type syncers, concurrency, errors
@@ -156,16 +156,19 @@ simple to reason about and to restore.
   <accountId>/
     mail/
       objects/ab/cd/<sha256>.eml[.zst]
-      mailboxes.json         # mailbox tree: id, name, parentId, role
+      mailboxes.json         # mailbox tree: id, name, parentId, role, sharing...
+      mailboxes-removed.json # mailboxes gone from the server, once there are any
       index.jsonl            # one line per email; rebuilt from state.db
     contacts/
       <addressBookId>/<contactId>.json
       <addressBookId>/<contactId>.vcf       # if export enabled
-      addressbooks.json
+      <addressBookId>/<contactId>.<sha256>.blob  # photos and other blobs
+      addressbooks.json      # and addressbooks-removed.json
     calendars/
       <calendarId>/<eventId>.json
       <calendarId>/<eventId>.ics            # if export enabled
-      calendars.json
+      <calendarId>/<eventId>.<sha256>.blob  # attachments
+      calendars.json         # and calendars-removed.json
     sieve/
       <scriptId>.sieve
       scripts.json           # id, name, isActive, blobId, sha256
@@ -225,6 +228,20 @@ mapping) covers uid, kind, name (N/FN), nicknames, organizations, titles,
 emails, phones, addresses, links/online services (URL), birth/death/wedding
 dates, notes, keywords (CATEGORIES) and `updated` (REV); other properties are
 only in the JSON.
+
+Blobs: servers replace an inline photo or attachment by a `blobId`, which dies
+with the object, so every blob an object refers to is stored next to its JSON as
+`<id>.<sha256>.blob`. `meta.blobs` maps each `blobId` to its path and hash, and
+the files are in `meta.files`, so they are trashed, moved and purged with the
+object. A blob that cannot be fetched is an error, listed in `meta.missingBlobs`,
+and does not hold back the JSON; the object is fetched again on the next run.
+Objects stored before blobs were (no `meta.blobs`) are fetched again once.
+
+Containers gone from the server: the index files mirror the current list, but
+items deleted along with their mailbox, address book or calendar still refer to
+it. Its last known row moves to `<index>-removed.json` with a `removedAt`, for
+`export` and `restore` to name it. With `allow_delete = true` the row is dropped
+after `delete_grace_days`, like the items.
 
 Calendars (beta, draft-ietf-jmap-calendars, JSCalendar) follow the same
 scheme as contacts, through a shared `ObjectSyncer` base
@@ -438,6 +455,105 @@ results are committed to `state.db` every 100 downloads.
 This mirrors IMAP CONDSTORE/QRESYNC and mbsync's journal, but JMAP's
 `/changes` does the hard part server-side.
 
+## Restore
+
+`jmapvault restore TYPE` writes backed-up items to a JMAP account: the one they
+came from, or another one (migration). It is the only command that changes data
+on a server. `backup` stays read-only there.
+
+Principles:
+
+- *Nothing is written without `--apply`.* The default is a dry run that
+  connects, compares and prints what would happen.
+- *Add only.* Nothing on the server is ever deleted, and an existing item is
+  changed only with `--on-conflict replace`.
+- *The backup is not modified.* Restore opens `state.db` read-only like `export`
+  and takes no lock, so it works from a read-only snapshot (`--from DIR`, such as
+  a restic mount). A file purged meanwhile is a per-item error.
+- *The server is the journal.* No restore state is kept. Each run compares the
+  selection with the target, so an interrupted restore is resumed by running it
+  again; this also covers a request whose outcome is unknown (writes are not
+  retried after a timeout).
+- *Ids are never compared.* A rebuilt server may hand out the same short ids for
+  other objects, so matching goes by role, name and content, even when the
+  target is the account the backup came from.
+
+**Source and target.** `--profile` (or `--from DIR`) names the backup, `--to
+PROFILE` the account to write to (default: the same profile). A second profile
+is also how to use a write-capable credential for restores while scheduled
+backups keep a read-only one. The target account is `--to-account`, else the
+source account when the target is the server and user recorded in `meta.toml`,
+else the primary account. A shared account's data must not land in a personal
+one by accident, so `--to-account` is required when the backup holds several
+accounts, when the same login no longer has the source account, and when only
+one of `meta.toml` and the profile names a server and the source account is not
+the primary one. A read-only account, or one without the
+type's capability, is refused before anything is read.
+
+**Selection.** Live items by default. `--deleted` selects the items deleted on
+the server instead, `--deleted-since DATE` only those noticed since then. Also:
+the container options (`--mailbox`, `--address-book`, `--calendar`, `--script`),
+`--id`, and for mail `--since` / `--before` on `receivedAt`. An email chosen by
+`--mailbox` keeps all its mailboxes.
+
+**Containers.** Mailboxes are matched by role, then by path; address books and
+calendars by name, then default to default (servers put the login in the default
+name). One gone from the server goes to the same target as a live one of its
+name. Missing ones are created, parents first. If a role is refused, the
+mailbox is created without it. Only the containers the selected items need are
+created, except that an unfiltered `restore mail` also recreates empty
+mailboxes. `--into PATH` puts everything under a new parent instead
+(`PATH/<mailbox path>`; a calendar or address book named `PATH/<name>`), beside
+the live data and without roles. Sharing is recorded but never restored, since
+principal ids mean nothing elsewhere.
+
+**Conflicts** (`--on-conflict`, default `skip`)
+
+| Type | Same item when | `replace` | `duplicate` |
+|---|---|---|---|
+| Mail | same size and Message-ID; without a Message-ID, same size and SHA-256 | set mailboxes and keywords | import again, every run |
+| Contacts, events | same `uid` | patch to the backed-up properties | copy under a derived `uid`, even if the original is gone |
+| Sieve | same name | replace the content | `<name> (restored)` |
+| Identities | same address and name | update | not offered |
+| Vacation response | target has a text | replace, disabled | not offered |
+
+- Live emails are paired one to one, those in the same mailbox first, so two
+  separate copies of a message stay two. Deleted ones are not: some servers give a moved message a new id, which
+  leaves tombstones of messages that still exist. For the same reason `replace`
+  with `--deleted` leaves a message found on the server as it is.
+- Of several items deleted under one `uid` or script name, only the last deleted
+  is restored.
+- A message that cannot be downloaded for comparison is a per-item error, not
+  imported: it could be a second copy. So is a copy the server refuses as
+  `alreadyExists` with `--into` or `duplicate`.
+- With `--into`, only what is already under `PATH` counts as existing for mail.
+  A `uid` must be unique in an account, so a contact or event that also exists
+  elsewhere gets a `uid` derived (UUIDv5) from the original and `PATH`: a second
+  run finds it. Group `members` follow the new uids.
+
+Fidelity and safety:
+
+- Mail: the raw message, checked against its SHA-256, is uploaded and passed to
+  `Email/import` with its keywords, mailboxes and `receivedAt`.
+- Contacts and events: the native JSON minus server-set properties (`id`,
+  `isOrigin`, `utcStart`, ...). Blobs are uploaded again and their `blobId`
+  rewritten. A reference whose blob is not in the backup, or damaged there, is
+  dropped and reported; `replace` then keeps what the server has in its place.
+- Events are sent with `sendSchedulingMessages: false`: no invitations.
+- Sieve scripts are created inactive, and the vacation response disabled. The
+  report names the script that was active. `replace` on the active script does
+  take effect.
+- An identity whose address the target account does not own is refused by the
+  server and listed as a problem.
+- Quotas and masked emails are not restored: the server decides both (Fastmail
+  chooses the address of a new masked email).
+- Mail deleted from the trash was last seen there, so it goes back there, where a
+  server may purge it again. The report says so; `--into` avoids it.
+
+**Errors.** As for backups, a failed item is listed and the rest goes on (exit
+1). A refused credential, a read-only account or a full quota ends the restore
+(exit 2), with what was done so far still reported.
+
 ## Discovery
 
 `jmapvault discover` connects, reads the session and prints each capability
@@ -482,6 +598,9 @@ jmapvault export mail --format maildir|mbox --output DIR [--account ID]
                  [--mailbox NAME_OR_ID ...] [--include-deleted] [--force]
 jmapvault export contacts [--format vcf] --output DIR [--account ID] [--force]
 jmapvault export calendars [--format ics] --output DIR [--account ID] [--force]
+jmapvault restore mail|contacts|calendars|sieve|settings [--apply]
+                 [--from DIR] [--account ID] [--to PROFILE] [--to-account ID]
+                 [--on-conflict skip|replace|duplicate] [selection] [--into PATH]
 ```
 
 - Global options go before the subcommand. `--profile` selects the profile
@@ -634,7 +753,8 @@ Exit codes: `0` success, `1` completed with item errors, `2` fatal
 8. Calendars (beta, + iCalendar export).
 9. `verify`, Stalwart integration tests, sample systemd timer and launchd
    plist.
-10. Maildir/mbox/vCard/iCalendar `export`; later: `restore`.
+10. Maildir/mbox/vCard/iCalendar `export`.
+11. `restore` (see *Restore*).
 
 ## Risks
 

@@ -4,6 +4,7 @@ import sqlite3
 import sys
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, get_args
@@ -47,6 +48,8 @@ from jmapvault.logging_setup import LogFormat, configure_logging
 from jmapvault.meta import check_meta, ensure_meta
 from jmapvault.oauth import login_oauth
 from jmapvault.progress import ProgressMode, choose_reporter
+from jmapvault.restore import Conflict, RestoreError, RestoreOptions, RestoreResult, run_restore
+from jmapvault.restore.view import render_restore_result
 from jmapvault.runreport import RunReport, run_report_path
 from jmapvault.runreport_view import render_run_report
 from jmapvault.session import connect
@@ -64,6 +67,11 @@ export_app = typer.Typer(
     help="Convert the stored backup to standard formats (offline).", no_args_is_help=True
 )
 app.add_typer(export_app, name="export")
+restore_app = typer.Typer(
+    help="Write backed-up items back to a server; a dry run unless --apply.",
+    no_args_is_help=True,
+)
+app.add_typer(restore_app, name="restore")
 
 
 @dataclass
@@ -420,6 +428,240 @@ def _run_export(run: Callable[[], ExportResult], *, item_noun: str, container_no
     except JmapvaultError as error:
         raise _fail(str(error)) from error
     render_export_result(result, Console(), item_noun=item_noun, container_noun=container_noun)
+    raise typer.Exit(result.exit_code)
+
+
+ApplyOption = Annotated[
+    bool, typer.Option("--apply", help="Write to the server (default: only show what would be).")
+]
+FromOption = Annotated[
+    Path | None,
+    typer.Option("--from", help="Backup directory (default: the profile's), e.g. a snapshot."),
+]
+ToOption = Annotated[
+    str | None, typer.Option("--to", help="Profile to restore to (default: the backup's own).")
+]
+ToAccountOption = Annotated[
+    str | None, typer.Option("--to-account", help="Account id to restore to.")
+]
+ConflictOption = Annotated[
+    Conflict, typer.Option("--on-conflict", help="What to do with items already on the server.")
+]
+IdOption = Annotated[
+    list[str] | None, typer.Option("--id", help="Item id in the backup; repeatable.")
+]
+DeletedOption = Annotated[
+    bool, typer.Option("--deleted", help="Restore items deleted on the server, not live ones.")
+]
+DeletedSinceOption = Annotated[
+    datetime | None,
+    typer.Option(
+        "--deleted-since", formats=["%Y-%m-%d"], help="Like --deleted, only since this day (UTC)."
+    ),
+]
+IntoOption = Annotated[
+    str | None, typer.Option("--into", help="Restore under this name (A/B), beside live data.")
+]
+ProgressOption = Annotated[ProgressMode, typer.Option(help="Progress display.")]
+
+
+def _utc(day: datetime | None) -> datetime | None:
+    return day.replace(tzinfo=UTC) if day is not None else None
+
+
+@restore_app.command("mail")
+def restore_mail_command(
+    ctx: typer.Context,
+    mailbox: Annotated[
+        list[str] | None,
+        typer.Option("--mailbox", help="Mailbox name, path (A/B) or id; repeatable."),
+    ] = None,
+    item_id: IdOption = None,
+    since: Annotated[
+        datetime | None,
+        typer.Option(formats=["%Y-%m-%d"], help="Only mail received from this day on (UTC)."),
+    ] = None,
+    before: Annotated[
+        datetime | None,
+        typer.Option(formats=["%Y-%m-%d"], help="Only mail received before this day (UTC)."),
+    ] = None,
+    deleted: DeletedOption = False,
+    deleted_since: DeletedSinceOption = None,
+    into: IntoOption = None,
+    on_conflict: ConflictOption = Conflict.skip,
+    from_directory: FromOption = None,
+    account: AccountOption = None,
+    to: ToOption = None,
+    to_account: ToAccountOption = None,
+    apply: ApplyOption = False,
+    progress: ProgressOption = ProgressMode.auto,
+) -> None:
+    """Restore email, with its mailboxes, keywords and dates."""
+    options = RestoreOptions(
+        apply=apply,
+        account=account,
+        to_account=to_account,
+        conflict=on_conflict,
+        containers=tuple(mailbox or ()),
+        ids=tuple(item_id or ()),
+        deleted=deleted,
+        deleted_since=_utc(deleted_since),
+        since=_utc(since),
+        before=_utc(before),
+        into=into,
+    )
+    _run_restore(_options(ctx), "mail", options, from_directory, to, progress)
+
+
+@restore_app.command("contacts")
+def restore_contacts_command(
+    ctx: typer.Context,
+    address_book: Annotated[
+        list[str] | None,
+        typer.Option("--address-book", help="Address book name or id; repeatable."),
+    ] = None,
+    item_id: IdOption = None,
+    deleted: DeletedOption = False,
+    deleted_since: DeletedSinceOption = None,
+    into: IntoOption = None,
+    on_conflict: ConflictOption = Conflict.skip,
+    from_directory: FromOption = None,
+    account: AccountOption = None,
+    to: ToOption = None,
+    to_account: ToAccountOption = None,
+    apply: ApplyOption = False,
+    progress: ProgressOption = ProgressMode.auto,
+) -> None:
+    """Restore contacts, with their photos."""
+    options = RestoreOptions(
+        apply=apply,
+        account=account,
+        to_account=to_account,
+        conflict=on_conflict,
+        containers=tuple(address_book or ()),
+        ids=tuple(item_id or ()),
+        deleted=deleted,
+        deleted_since=_utc(deleted_since),
+        into=into,
+    )
+    _run_restore(_options(ctx), "contacts", options, from_directory, to, progress)
+
+
+@restore_app.command("calendars")
+def restore_calendars_command(
+    ctx: typer.Context,
+    calendar: Annotated[
+        list[str] | None, typer.Option("--calendar", help="Calendar name or id; repeatable.")
+    ] = None,
+    item_id: IdOption = None,
+    deleted: DeletedOption = False,
+    deleted_since: DeletedSinceOption = None,
+    into: IntoOption = None,
+    on_conflict: ConflictOption = Conflict.skip,
+    from_directory: FromOption = None,
+    account: AccountOption = None,
+    to: ToOption = None,
+    to_account: ToAccountOption = None,
+    apply: ApplyOption = False,
+    progress: ProgressOption = ProgressMode.auto,
+) -> None:
+    """Restore calendar events (beta); no invitation is sent."""
+    options = RestoreOptions(
+        apply=apply,
+        account=account,
+        to_account=to_account,
+        conflict=on_conflict,
+        containers=tuple(calendar or ()),
+        ids=tuple(item_id or ()),
+        deleted=deleted,
+        deleted_since=_utc(deleted_since),
+        into=into,
+    )
+    _run_restore(_options(ctx), "calendars", options, from_directory, to, progress)
+
+
+@restore_app.command("sieve")
+def restore_sieve_command(
+    ctx: typer.Context,
+    script: Annotated[
+        list[str] | None, typer.Option("--script", help="Script name or id; repeatable.")
+    ] = None,
+    deleted: DeletedOption = False,
+    deleted_since: DeletedSinceOption = None,
+    on_conflict: ConflictOption = Conflict.skip,
+    from_directory: FromOption = None,
+    account: AccountOption = None,
+    to: ToOption = None,
+    to_account: ToAccountOption = None,
+    apply: ApplyOption = False,
+) -> None:
+    """Restore Sieve scripts, without activating them."""
+    options = RestoreOptions(
+        apply=apply,
+        account=account,
+        to_account=to_account,
+        conflict=on_conflict,
+        containers=tuple(script or ()),
+        deleted=deleted,
+        deleted_since=_utc(deleted_since),
+    )
+    _run_restore(_options(ctx), "sieve", options, from_directory, to, ProgressMode.none)
+
+
+@restore_app.command("settings")
+def restore_settings_command(
+    ctx: typer.Context,
+    on_conflict: ConflictOption = Conflict.skip,
+    from_directory: FromOption = None,
+    account: AccountOption = None,
+    to: ToOption = None,
+    to_account: ToAccountOption = None,
+    apply: ApplyOption = False,
+) -> None:
+    """Restore identities and the vacation response, which stays disabled."""
+    if on_conflict is Conflict.duplicate:
+        raise _fail("--on-conflict duplicate does not apply to settings")
+    options = RestoreOptions(
+        apply=apply, account=account, to_account=to_account, conflict=on_conflict
+    )
+    _run_restore(_options(ctx), "settings", options, from_directory, to, ProgressMode.none)
+
+
+def _run_restore(
+    options: Options,
+    data_type: str,
+    restore_options: RestoreOptions,
+    from_directory: Path | None,
+    to: str | None,
+    progress: ProgressMode,
+) -> None:
+    config = _load_config(options)
+    try:
+        if from_directory is None:
+            destination = select_profile(config, options.profile_name)[1].destination
+        else:
+            destination = from_directory.expanduser()
+        _, profile = select_profile(config, to or options.profile_name)
+    except JmapvaultError as error:
+        raise _fail(str(error)) from error
+    if data_type == "calendars" and "calendars" not in profile.types:
+        # The connection only knows the experimental calendar methods when asked for them.
+        profile = copy.replace(profile, types=[*profile.types, "calendars"])
+    reporter = choose_reporter(progress, options.console)
+
+    async def run(client: AsyncJMAPClient) -> RestoreResult:
+        return await run_restore(destination, data_type, profile, client, restore_options, reporter)
+
+    try:
+        if not state_db_path(destination).exists():
+            raise RestoreError(f"{destination} holds no backup; nothing to restore")
+        with reporter:
+            result = _connect_and_run(profile, run)
+    except (OSError, sqlite3.Error) as error:
+        raise _fail_unexpected(error) from error
+    except JmapvaultError as error:
+        raise _fail(str(error)) from error
+    render_restore_result(result, Console())
     raise typer.Exit(result.exit_code)
 
 
