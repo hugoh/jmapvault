@@ -129,10 +129,6 @@ class MailboxMap(ContainerMap):
         for name in self.into:
             self._root = self._child(self._root, name, None)
 
-    @property
-    def root(self) -> Node | None:
-        return self._root
-
     def subtree_ids(self) -> set[str]:
         """Existing target mailboxes at or below the ``--into`` root."""
         if self._root is None or self._root.id is None:

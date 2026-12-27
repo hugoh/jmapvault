@@ -416,3 +416,25 @@ async def test_a_run_prunes_the_oldest_run_records(server, destination, monkeypa
 
     with StateDB(state_db_path(destination)) as db:
         assert [run.id for run in db.recent_runs(10)] == [4, 3]
+
+
+@pytest.mark.parametrize("compress", ["none", "zstd"])
+async def test_a_download_of_the_wrong_size_is_not_kept(server, destination, monkeypatch, compress):
+    email = server.add_email("A1", RAW_1)
+    wire = {**email.to_wire()}
+    monkeypatch.setattr(email, "to_wire", lambda: wire, raising=False)
+    email.raw = RAW_1[:20]
+    profile = make_profile(destination, mail={"compress": compress})
+
+    report = await backup(profile)
+
+    assert report.exit_code == 1
+    assert f"20 bytes, expected {len(RAW_1)}" in report.errors[0].message
+    assert object_files(destination) == []
+    assert not list(destination.rglob(".*.tmp"))
+
+    email.raw = RAW_1
+    report = await backup(profile)
+
+    assert report.exit_code == 0
+    assert [f.stat().st_size > 0 for f in object_files(destination)] == [True]

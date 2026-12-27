@@ -12,7 +12,7 @@ from jmap.core.errors import JMAPError
 from jmapvault.config import ProfileConfig
 from jmapvault.engine import Reporter, describe_error
 from jmapvault.errors import AuthenticationFailed, authentication_failure
-from jmapvault.export.common import choose_account
+from jmapvault.export.common import choose_account, read_items
 from jmapvault.restore.common import (
     Conflict,
     RestoreError,
@@ -20,7 +20,6 @@ from jmapvault.restore.common import (
     RestoreResult,
     Target,
     choose_target_account,
-    read_backup,
 )
 from jmapvault.restore.mail import restore_mail
 from jmapvault.restore.objects import CALENDARS, CONTACTS, restore_objects
@@ -56,7 +55,7 @@ async def run_restore(
     Problems before the first request raise; later ones end up in the result, so what was
     done is always reported.
     """
-    items = read_backup(destination)
+    items = read_items(destination)
     _ = options.into_path  # refuse a malformed one before connecting to anything
     source, sources = _source_account(destination, items, data_type, options.account)
     syncer = default_syncers()[data_type]

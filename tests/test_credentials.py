@@ -1,6 +1,7 @@
 import httpx
 import pytest
 from jmap.auth import BasicAuth, BearerAuth
+from keyring.errors import KeyringLocked
 
 from jmapvault.config import ProfileConfig
 from jmapvault.credentials import build_auth, resolve_secret, store_secret
@@ -113,7 +114,18 @@ def test_the_same_login_on_two_servers_keeps_two_secrets(fake_keyring):
     assert fake_keyring.get_password("jmapvault", "alice@example.com@mail.example.com") == "one"
 
 
-def test_a_secret_stored_under_the_bare_user_is_still_found(fake_keyring):
-    fake_keyring.set_password("jmapvault", "alice@example.com", "legacy")
+def test_a_secret_of_a_profile_without_server_is_not_sent_to_another_server(fake_keyring):
+    store_secret(make_profile(), "one")
 
-    assert resolve_secret(make_profile(server="https://mail.example.com")) == "legacy"
+    with pytest.raises(CredentialError, match="no credential found"):
+        resolve_secret(make_profile(server="https://jmap.example.org"))
+
+
+def test_an_unreadable_keyring_is_reported_as_such(fake_keyring, monkeypatch):
+    def locked(*_args):
+        raise KeyringLocked("the keychain is locked")
+
+    monkeypatch.setattr(fake_keyring, "get_password", locked)
+
+    with pytest.raises(CredentialError, match="cannot read the keyring: the keychain is locked"):
+        resolve_secret(make_profile())

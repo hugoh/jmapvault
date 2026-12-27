@@ -13,7 +13,7 @@ from jmap.core.errors import JMAPError
 
 from jmapvault.engine import describe_error
 from jmapvault.errors import JmapvaultError, main_failure, reraise_if_authentication_failure
-from jmapvault.export.common import parse_timestamp, read_message
+from jmapvault.export.common import mailbox_ids, parse_timestamp, read_message
 from jmapvault.export.containers import ContainerTree
 from jmapvault.restore.common import Conflict, RestoreOptions, Target, select_items
 from jmapvault.restore.containers import VOLATILE_ROLES, MailboxMap
@@ -41,10 +41,6 @@ class _Source:
 class _Plan:
     imports: list[_Source] = field(default_factory=list)
     replacements: list[tuple[_Source, dict[str, Any]]] = field(default_factory=list)
-
-
-def mailbox_ids(item: Item) -> list[str]:
-    return sorted(key for key, member in (item.meta.get("mailboxIds") or {}).items() if member)
 
 
 async def restore_mail(target: Target, destination: Path, items: list[Item]) -> None:

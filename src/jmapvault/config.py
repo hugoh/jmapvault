@@ -5,7 +5,6 @@ from pathlib import Path
 from typing import Annotated, Literal, Self
 
 import platformdirs
-import tomli_w
 import tomlkit
 from pydantic import (
     BaseModel,
@@ -201,7 +200,7 @@ def save_config(config: Config, path: Path) -> None:
         mode = stat.S_IMODE(path.stat().st_mode)
         text = path.read_text()
     except FileNotFoundError:
-        data = tomli_w.dumps({"profiles": wanted})
+        data = tomlkit.dumps({"profiles": wanted})
         atomic_write_bytes(path, data.encode(), mode=PRIVATE_MODE)
         return
     document = tomlkit.parse(text)

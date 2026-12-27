@@ -4,7 +4,7 @@ import pytest
 
 from jmapvault.state import StateDB, state_db_path
 from jmapvault.store import encode_component
-from jmapvault.syncers.mail import MailSyncer
+from jmapvault.syncers.mail import REFRESH_PROPERTIES, MailSyncer
 from tests.mail_helpers import (
     RAW_1,
     RAW_2,
@@ -123,7 +123,7 @@ async def test_keyword_change_updates_meta_without_download(server, destination)
     assert index_rows(destination)[0]["keywords"] == {"$seen": True, "$flagged": True}
     get_calls = [args for name, args in server.api_calls if name == "Email/get"]
     assert get_calls
-    assert all(args["properties"] == ["mailboxIds", "keywords"] for args in get_calls)
+    assert all(args["properties"] == REFRESH_PROPERTIES for args in get_calls)
 
 
 async def test_move_between_mailboxes_updates_mailbox_ids(server, destination):
@@ -395,3 +395,50 @@ async def test_purging_an_expired_tombstone_keeps_a_file_a_tombstone_in_grace_st
     assert item(destination, "e1") is None
     assert item(destination, "e2") is not None
     assert len(object_files(destination)) == 1
+
+
+@pytest.mark.parametrize(
+    ("raw", "received_at"),
+    [(RAW_3, "2026-01-01T10:00:00Z"), (RAW_1, "2026-06-01T10:00:00Z")],
+    ids=["other size", "other date"],
+)
+async def test_an_id_now_naming_another_email_stops_mail_and_keeps_the_backup(
+    server, destination, raw, received_at
+):
+    """A rebuilt server hands out the same short ids again."""
+    server.add_email("A1", RAW_1)
+    profile = make_profile(destination)
+    await backup(profile)
+    before = (index_rows(destination), email_state(destination), item(destination, "e1"))
+    mailboxes = (destination / "^a1" / "mail" / "mailboxes.json").read_bytes()
+    account = server.accounts["A1"]
+    account.emails.clear()
+    server._counter = 0
+    server.add_email("A1", raw, received_at=received_at)
+    server.add_email("A1", RAW_2)
+    server.rename_mailbox("A1", "inbox", "Other")
+    server.expire_changes_before("A1", account.email_state)
+    server.downloads.clear()
+
+    report = await backup(profile)
+
+    assert report.exit_code == 1
+    assert "e1" in report.errors[0].message
+    assert "new backup directory" in report.errors[0].message
+    assert server.downloads == []
+    after = (index_rows(destination), email_state(destination), item(destination, "e1"))
+    assert after == before
+    assert (destination / "^a1" / "mail" / "mailboxes.json").read_bytes() == mailboxes
+
+
+async def test_a_date_written_another_way_is_still_the_same_email(server, destination):
+    email = server.add_email("A1", RAW_1, received_at="2026-01-01T10:00:00Z")
+    profile = make_profile(destination)
+    await backup(profile)
+    email.received_at = "2026-01-01T10:00:00.000Z"
+    server.set_keywords("A1", email.id, ["$seen"])
+
+    report = await backup(profile)
+
+    assert report.errors == []
+    assert item(destination, "e1").meta["keywords"] == {"$seen": True}

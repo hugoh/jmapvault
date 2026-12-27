@@ -621,7 +621,7 @@ def test_auth_set_unknown_profile_exits_2(config_path, destination):
 def add_second_profile(config_path, tmp_path, name="b", user="bob@example.com"):
     # --all-profiles ignores JMAPVAULT_PASSWORD, so both logins need a stored secret.
     for login in ("alice@example.com", user):
-        keyring.set_password("jmapvault", login, f"pw-{login}")
+        keyring.set_password("jmapvault", f"{login}@mail.example.com", f"pw-{login}")
     return invoke(
         config_path,
         "--profile",
