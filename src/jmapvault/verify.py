@@ -204,7 +204,7 @@ class _Verifier:
             listed = {row["id"]: row.get("sha256") for row in rows}
         except FileNotFoundError:
             return "index.jsonl is missing"
-        except (OSError, ValueError, KeyError, TypeError):
+        except OSError, ValueError, KeyError, TypeError:
             return "index.jsonl cannot be parsed"
         if listed != expected:
             extra = len(listed.keys() - expected.keys())

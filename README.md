@@ -21,7 +21,7 @@ command yet; the native JSON formats are kept so one can be added.
 uv tool install jmapvault
 ```
 
-or `pipx install jmapvault`. Python 3.12 or later is required.
+or `pipx install jmapvault`. Python 3.14 or later is required.
 
 ## Documentation
 

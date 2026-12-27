@@ -34,6 +34,6 @@ set -eu
 rm -rf dist
 uv build --out-dir dist
 twine check --strict dist/*
-uv run --isolated --no-project --with dist/*.whl jmapvault --help > /dev/null
-uv run --isolated --no-project --with dist/*.whl python -c "import importlib.metadata as m; print(m.version('jmapvault'))"
+uv run --isolated --no-project --python 3.14 --with dist/*.whl jmapvault --help > /dev/null
+uv run --isolated --no-project --python 3.14 --with dist/*.whl python -c "import importlib.metadata as m; print(m.version('jmapvault'))"
 """

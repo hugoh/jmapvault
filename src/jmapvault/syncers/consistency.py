@@ -136,7 +136,7 @@ async def fetch_objects(
     ctx: SyncContext,
     object_type: str,
     item_ids: list[str],
-    outcome: "ItemOutcome",
+    outcome: ItemOutcome,
     properties: list[str] | None = None,
 ) -> Fetched:
     """``/get`` a batch, recording ``notFound`` ids and failures in ``outcome``.

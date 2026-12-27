@@ -23,7 +23,7 @@ The command is `jmapvault`; `jvault` is a short alias.
 uv tool install jmapvault
 ```
 
-or `pipx install jmapvault`. Python 3.12 or later is required. For optional
+or `pipx install jmapvault`. Python 3.14 or later is required. For optional
 zstd compression of stored messages, install the `zstd` extra:
 `uv tool install 'jmapvault[zstd]'`.
 
