@@ -119,7 +119,25 @@ async def download_blob_to(
     raise JMAPError("download retries exhausted")
 
 
-def _blob_attempts(retries: RetriesConfig):
+async def upload_blob(
+    client: AsyncJMAPClient,
+    retries: RetriesConfig,
+    data: bytes,
+    *,
+    content_type: str,
+    account_id: Id,
+) -> str:
+    """Upload a blob and return its id. Repeating an upload is harmless, so it is retried."""
+    async for attempt in _blob_attempts(retries, name="blob-upload"):
+        with attempt:
+            uploaded = await client.upload(data, content_type=content_type, account_id=account_id)
+            if uploaded.blob_id is None:
+                raise JMAPError("the server returned no blobId for the upload")
+            return uploaded.blob_id
+    raise JMAPError("upload retries exhausted")
+
+
+def _blob_attempts(retries: RetriesConfig, *, name: str = "blob-download"):
     return stamina.retry_context(
         on=_download_backoff(retries.max_wait_seconds),
         attempts=retries.max_attempts,
@@ -127,7 +145,7 @@ def _blob_attempts(retries: RetriesConfig):
         wait_initial=retries.initial_backoff_seconds,
         wait_max=retries.max_wait_seconds,
         wait_jitter=retries.initial_backoff_seconds,
-        name="blob-download",
+        name=name,
     )
 
 

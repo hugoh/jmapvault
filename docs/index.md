@@ -4,7 +4,8 @@
 settings from a JMAP server into a plain directory tree:
 
 - **Incremental.** Each run fetches only what changed since the last one.
-- **Read-only.** The server is never modified.
+- **Read-only.** A backup never modifies the server. Only `restore --apply`
+  writes to one.
 - **Plain files.** Every message, contact and event is its own file in an
   open format, so restic or borg can deduplicate and version the result.
 - **Self-contained.** The sync state lives inside the backup directory, so
@@ -14,8 +15,7 @@ The command is `jmapvault`; `jvault` is a short alias.
 
 !!! note "Status: beta"
     Formats and config keys may still change, calendars most of all: they
-    rely on `draft-ietf-jmap-calendars`, which is not final. There is no
-    restore command yet; the native JSON formats are kept so one can be added.
+    rely on `draft-ietf-jmap-calendars`, which is not final.
 
 ## Install
 
@@ -78,14 +78,15 @@ Then [schedule it and pair it with restic or borg](operations.md).
 |---|---|---|
 | Mail | `.eml`, optionally zstd-compressed | Maildir or mbox |
 | Mailboxes | `mailboxes.json` | none |
-| Contacts | JSContact JSON, one file per card | vCard 4.0 `.vcf` |
-| Calendars (beta) | JSCalendar JSON, one file per event | iCalendar `.ics` |
+| Contacts | JSContact JSON, one file per card, plus photos | vCard 4.0 `.vcf` |
+| Calendars (beta) | JSCalendar JSON, one file per event, plus attachments | iCalendar `.ics` |
 | Sieve scripts | `.sieve` plus `scripts.json` | none |
 | Settings | identities, vacation, quota, masked emails (JSON) | none |
 
 A type is backed up only if the account advertises the matching JMAP
 capability; `discover` shows which ones it does. Exports are made on demand
 from the backup, without contacting the server; see [Exporting](exporting.md).
+Everything but quotas and masked emails can be [restored](restoring.md) to a server.
 
 ## Guides
 
@@ -101,6 +102,9 @@ from the backup, without contacting the server; see [Exporting](exporting.md).
 
 [Exporting](exporting.md)
 :   Producing Maildir, mbox, vCard and iCalendar from the backup.
+
+[Restoring](restoring.md)
+:   Putting items back on the server, or moving to another one.
 
 [Operations](operations.md)
 :   Running and scheduling backups, restic and borg, exit codes and logging.

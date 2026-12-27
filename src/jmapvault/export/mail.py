@@ -1,11 +1,9 @@
-import hashlib
 import os
 import re
 import tempfile
 import time
 from collections import defaultdict
 from collections.abc import Iterable
-from compression import zstd
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -19,12 +17,12 @@ from jmapvault.export.common import (
     parse_timestamp,
     prepare_output,
     read_items,
-    safe_path,
+    read_message,
     unique_name,
 )
 from jmapvault.export.containers import Container, ContainerTree
 from jmapvault.state import Item
-from jmapvault.store import TEMP_SUFFIX, ZSTD_SUFFIX
+from jmapvault.store import TEMP_SUFFIX
 from jmapvault.syncers.mail import EMAIL_STATE
 
 INBOX_ROLE = "inbox"
@@ -154,7 +152,7 @@ class _Exporter:
             if first is not None and self._try_link(first[0], staging):
                 size = first[1]
             else:
-                data = self._read_message(message)
+                data = read_message(self.destination, message.item)
                 _write_synced(staging, data, message.received)
                 size = len(data)
             os.replace(staging, target)
@@ -207,23 +205,13 @@ class _Exporter:
         if item_id in self._failed:
             return
         try:
-            body = _mboxrd_body(self._read_message(message))
+            body = _mboxrd_body(read_message(self.destination, message.item))
         except Exception as error:
             self._fail(item_id, error)
             return
         stamp = time.asctime(message.received.utctimetuple())
         out.write(f"From {message.sender} {stamp}\n".encode() + body + b"\n")
         self._count(item_id, len(body))
-
-    def _read_message(self, message: _Message) -> bytes:
-        path = safe_path(self.destination, message.item.path)
-        raw = path.read_bytes()
-        if path.name.endswith(ZSTD_SUFFIX):
-            raw = zstd.decompress(raw)
-        actual = hashlib.sha256(raw).hexdigest()
-        if message.item.sha256 and actual != message.item.sha256:
-            raise ValueError(f"content hash is {actual}, expected {message.item.sha256}")
-        return raw
 
     def _fail(self, item_id: str, error: Exception) -> None:
         self._failed[item_id] = ExportProblem(item_id, f"{type(error).__name__}: {error}")

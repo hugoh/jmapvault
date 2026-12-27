@@ -8,6 +8,7 @@ nav = [
   { "Authentication" = "authentication.md" },
   { "Exclusions" = "exclusions.md" },
   { "Exporting" = "exporting.md" },
+  { "Restoring" = "restoring.md" },
   { "Operations" = "operations.md" },
   { "Storage" = "storage.md" },
 ]

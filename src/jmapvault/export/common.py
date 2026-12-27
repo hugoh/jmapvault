@@ -1,4 +1,6 @@
+import hashlib
 import re
+from compression import zstd
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -8,6 +10,7 @@ from typing import Any
 from jmapvault.errors import JmapvaultError
 from jmapvault.exit_codes import ExitCode
 from jmapvault.state import Item, StateDB, state_db_path
+from jmapvault.store import ZSTD_SUFFIX
 
 _ESCAPED = re.compile(r"[\x00-\x1f\x7f/%]")
 _ESCAPED_WITH_DOTS = re.compile(r"[\x00-\x1f\x7f/%.]")
@@ -106,3 +109,19 @@ def safe_path(destination: Path, relpath: str) -> Path:
     if path.is_absolute() or ".." in path.parts:
         raise ValueError(f"unsafe path {relpath!r}")
     return destination / path
+
+
+def read_message(destination: Path, item: Item) -> bytes:
+    """An email's raw content, decompressed and checked against its recorded hash."""
+    path = safe_path(destination, item.path)
+    raw = path.read_bytes()
+    if path.name.endswith(ZSTD_SUFFIX):
+        raw = zstd.decompress(raw)
+    check_hash(raw, item.sha256)
+    return raw
+
+
+def check_hash(data: bytes, expected: str | None) -> None:
+    actual = hashlib.sha256(data).hexdigest()
+    if expected and actual != expected:
+        raise ValueError(f"content hash is {actual}, expected {expected}")

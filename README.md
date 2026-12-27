@@ -4,16 +4,16 @@
 settings from a JMAP server into a plain directory tree. Runs are incremental
 (only changes since the last run are fetched), the state lives inside the
 backup directory so it can be moved, and every item is its own file so tools
-such as restic or borg can deduplicate and version the result. The server is
-never modified.
+such as restic or borg can deduplicate and version the result. A backup
+never modifies the server; `restore --apply` writes items back, to the same
+account or another.
 
 The command is `jmapvault`; `jvault` is a short alias.
 
 ## Status
 
 Beta. Formats and config keys may still change, calendars most of all: they
-rely on `draft-ietf-jmap-calendars`, which is not final. There is no restore
-command yet; the native JSON formats are kept so one can be added.
+rely on `draft-ietf-jmap-calendars`, which is not final.
 
 ## Install
 
