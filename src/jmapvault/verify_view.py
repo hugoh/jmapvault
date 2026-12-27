@@ -1,10 +1,10 @@
 from collections import defaultdict
 
 from rich.console import Console
-from rich.markup import escape
 from rich.table import Table
+from rich.text import Text
 
-from jmapvault.tables import add_plain_row
+from jmapvault.tables import add_plain_row, styled
 from jmapvault.verify import Problem, VerifyReport
 
 EXAMPLES_PER_KIND = 5
@@ -16,7 +16,7 @@ def render_verify_report(report: VerifyReport, console: Console) -> None:
             "[yellow]warning:[/] a backup run holds the lock; results may be inconsistent"
         )
     for message in report.integrity_errors:
-        console.print(f"[red]state.db integrity error:[/] {escape(message)}")
+        console.print(styled(t"[red]state.db integrity error:[/] {message}"))
     if report.checked:
         console.print(_checked_table(report))
     for kind, problems in _grouped(report.problems).items():
@@ -58,9 +58,9 @@ def _problem_table(kind: str, problems: list[Problem]) -> Table:
     return table
 
 
-def _summary_line(report: VerifyReport) -> str:
+def _summary_line(report: VerifyReport) -> Text:
     errors = sum(1 for p in report.problems if p.severity == "error") + len(report.integrity_errors)
     warnings = len(report.problems) - sum(1 for p in report.problems if p.severity == "error")
     if errors:
-        return f"[red]Verification failed:[/] {errors} error(s), {warnings} warning(s)"
-    return f"[green]Verification passed[/] with {warnings} warning(s)"
+        return styled(t"[red]Verification failed:[/] {errors} error(s), {warnings} warning(s)")
+    return styled(t"[green]Verification passed[/] with {warnings} warning(s)")
