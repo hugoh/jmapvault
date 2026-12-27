@@ -11,11 +11,12 @@ from jmap.models.mail.objects import Email
 from jmap.models.responses import GetResponse
 
 from jmapvault.engine import SyncContext, describe_error
-from jmapvault.errors import AuthenticationFailed, reraise_if_authentication_failure
+from jmapvault.errors import main_failure, reraise_if_authentication_failure
 from jmapvault.retry import download_blob_to
 from jmapvault.state import Item
-from jmapvault.store import atomic_write_json, atomic_write_jsonl
+from jmapvault.store import atomic_write_jsonl
 from jmapvault.syncers.consistency import ItemOutcome, fetch_objects, settle_pending
+from jmapvault.syncers.container_index import read_index, write_container_index
 from jmapvault.syncers.exclusions import (
     ContainerKind,
     Exclusions,
@@ -97,6 +98,13 @@ class MailSyncer(PlannedSyncer[MailPlan]):
             plan.missing_ids, total = screened
             plan.missing_bytes = total if plan.missing_ids else None
             plan.screened = True
+
+    async def _plan_containers(self, ctx: SyncContext, plan: SyncPlan) -> None:
+        """Also rewrite an index from before subscriptions and sharing were recorded."""
+        await super()._plan_containers(ctx, plan)
+        rows = read_index(ctx.store.absolute(self._containers_path(ctx)))
+        if any("isSubscribed" not in row for row in rows):
+            plan.containers_changed = True
 
     async def apply(self, ctx: SyncContext, plan: MailPlan) -> None:
         mailbox_state = plan.container_state
@@ -207,11 +215,13 @@ class MailSyncer(PlannedSyncer[MailPlan]):
                 "parentId": mailbox.parent_id,
                 "role": mailbox.role,
                 "sortOrder": mailbox.sort_order,
+                "isSubscribed": mailbox.is_subscribed,
+                "myRights": (wire := mailbox.to_wire()).get("myRights"),
+                "shareWith": wire.get("shareWith"),
             }
             for mailbox in response.items
         ]
-        path = self._containers_path(ctx)
-        atomic_write_json(ctx.store.absolute(path), mailboxes)
+        write_container_index(ctx, self.container_index_name, mailboxes)
         ctx.reporter.log(f"{ctx.account_id} mail: saved {len(mailboxes)} mailboxes")
         return response.state
 
@@ -235,7 +245,7 @@ class MailSyncer(PlannedSyncer[MailPlan]):
                     group.start_soon(self._worker, ctx, receiver.clone(), downloaded, outcome)
                 receiver.close()
         except BaseExceptionGroup as failures:
-            raise _main_failure(failures) from failures
+            raise main_failure(failures) from failures
         finally:
             with anyio.CancelScope(shield=True):
                 await self._commit(ctx, downloaded)
@@ -354,25 +364,6 @@ class MailSyncer(PlannedSyncer[MailPlan]):
         )
         path = ctx.store.mail_index_path(ctx.account_id)
         atomic_write_jsonl(ctx.store.absolute(path), rows)
-
-
-def _main_failure(group: BaseExceptionGroup) -> BaseException:
-    """The failure to report for a task group: a refused credential first, since it is fatal."""
-    leaves: list[BaseException] = []
-    pending: list[BaseException] = [group]
-    while pending:
-        error = pending.pop(0)
-        if isinstance(error, BaseExceptionGroup):
-            pending.extend(error.exceptions)
-        else:
-            leaves.append(error)
-    return min(
-        leaves,
-        key=lambda error: (
-            not isinstance(error, AuthenticationFailed),
-            isinstance(error, Exception),
-        ),
-    )
 
 
 def _email_meta(email: Email, downloaded_size: int) -> dict[str, Any]:

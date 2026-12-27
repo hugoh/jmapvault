@@ -32,6 +32,25 @@ def authentication_failure(error: BaseException) -> AuthenticationFailed | None:
     return failure
 
 
+def main_failure(group: BaseExceptionGroup) -> BaseException:
+    """The failure to report for a task group: a refused credential first, since it is fatal."""
+    leaves: list[BaseException] = []
+    pending: list[BaseException] = [group]
+    while pending:
+        error = pending.pop(0)
+        if isinstance(error, BaseExceptionGroup):
+            pending.extend(error.exceptions)
+        else:
+            leaves.append(error)
+    return min(
+        leaves,
+        key=lambda error: (
+            not isinstance(error, AuthenticationFailed),
+            isinstance(error, Exception),
+        ),
+    )
+
+
 def reraise_if_authentication_failure(error: BaseException) -> None:
     """Raise ``AuthenticationFailed`` for a refused credential; ignore other errors.
 

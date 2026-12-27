@@ -5,10 +5,9 @@ import httpx
 import pytest
 import respx
 
-from jmapvault.errors import AuthenticationFailed
+from jmapvault.errors import AuthenticationFailed, main_failure
 from jmapvault.state import StateDB, state_db_path
 from jmapvault.store import Store
-from jmapvault.syncers.mail import _main_failure
 from tests.fake_jmap import DOWNLOAD_RE
 from tests.mail_helpers import RAW_1, backup, make_profile, object_files
 
@@ -117,4 +116,4 @@ def test_a_refused_credential_outranks_other_failures():
     refused = AuthenticationFailed("refused")
     group = ExceptionGroup("", [OSError("disk"), ExceptionGroup("", [refused])])
 
-    assert _main_failure(group) is refused
+    assert main_failure(group) is refused

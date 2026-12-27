@@ -67,3 +67,13 @@ def pim():
     with respx.mock:
         fake.install()
         yield fake
+
+
+@pytest.fixture
+def writable():
+    from tests.fake_jmap_writable import FakeWritableServer
+
+    fake = FakeWritableServer()
+    with respx.mock:
+        fake.install()
+        yield fake
