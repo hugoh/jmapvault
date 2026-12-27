@@ -51,7 +51,10 @@ Scheduled runs should use `--log-format json --progress log`.
 
 A type the server does not offer is skipped with a log line. If the backup
 already holds items of that type, the run exits 1 instead: the server or the
-credential lost access to data that used to be backed up.
+credential lost access to data that used to be backed up. With
+`accounts = "all"`, the same goes for an account that is no longer in the
+session, such as a revoked share; if that is expected, list the accounts to
+back up in `accounts`.
 
 `verify` exits 1 when it finds missing or corrupt files (a file gone from
 `.trash/` is only a warning), and 2 when there is

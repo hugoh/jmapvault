@@ -55,3 +55,18 @@ async def test_losing_a_backed_up_type_is_an_error(
     assert report.exit_code == 1
     assert [(e.account, e.data_type) for e in report.errors] == [("A1", "contacts")]
     assert "no longer offered" in report.errors[0].message
+
+
+async def test_an_account_gone_from_the_session_is_an_error_with_all_accounts(server, destination):
+    server.add_email("A1", b"one\r\n")
+    server.add_email("A2", b"two\r\n")
+    everything = make_profile(destination, accounts="all")
+    assert (await backup(everything)).exit_code == 0
+
+    del server.accounts["A2"]
+    report = await backup(everything)
+
+    assert report.exit_code == 1
+    assert [(e.account, e.data_type) for e in report.errors] == [("A2", "mail")]
+    assert "no longer in the session" in report.errors[0].message
+    assert (await backup(make_profile(destination, accounts=["A1"]))).exit_code == 0
