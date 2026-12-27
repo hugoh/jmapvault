@@ -119,6 +119,16 @@ async def download_blob_to(
     raise JMAPError("download retries exhausted")
 
 
+async def download_blob(
+    client: AsyncJMAPClient, retries: RetriesConfig, blob_id: str, *, account_id: Id
+) -> bytes:
+    """A blob's bytes, held in memory; for a backup use ``download_blob_to``."""
+    async for attempt in _blob_attempts(retries):
+        with attempt:
+            return await client.download(blob_id, account_id=account_id)
+    raise JMAPError("download retries exhausted")
+
+
 async def upload_blob(
     client: AsyncJMAPClient,
     retries: RetriesConfig,

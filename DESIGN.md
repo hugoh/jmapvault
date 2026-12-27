@@ -482,10 +482,12 @@ Principles:
 PROFILE` the account to write to (default: the same profile). A second profile
 is also how to use a write-capable credential for restores while scheduled
 backups keep a read-only one. The target account is `--to-account`, else the
-source account when the target is the server and user recorded in `meta.toml`
-and the session still has it, else the primary account. The last fallback is
-refused when the backup holds several accounts: a shared account's data must not
-land in a personal one by accident. A read-only account, or one without the
+source account when the target is the server and user recorded in `meta.toml`,
+else the primary account. A shared account's data must not land in a personal
+one by accident, so `--to-account` is required when the backup holds several
+accounts, when the same login no longer has the source account, and when only
+one of `meta.toml` and the profile names a server and the source account is not
+the primary one. A read-only account, or one without the
 type's capability, is refused before anything is read.
 
 **Selection.** Live items by default. `--deleted` selects the items deleted on
@@ -496,7 +498,8 @@ the container options (`--mailbox`, `--address-book`, `--calendar`, `--script`),
 
 **Containers.** Mailboxes are matched by role, then by path; address books and
 calendars by name, then default to default (servers put the login in the default
-name). Missing ones are created, parents first. If a role is refused, the
+name). One gone from the server goes to the same target as a live one of its
+name. Missing ones are created, parents first. If a role is refused, the
 mailbox is created without it. Only the containers the selected items need are
 created, except that an unfiltered `restore mail` also recreates empty
 mailboxes. `--into PATH` puts everything under a new parent instead
@@ -509,14 +512,20 @@ principal ids mean nothing elsewhere.
 | Type | Same item when | `replace` | `duplicate` |
 |---|---|---|---|
 | Mail | same size and Message-ID; without a Message-ID, same size and SHA-256 | set mailboxes and keywords | import again, every run |
-| Contacts, events | same `uid` | patch to the backed-up properties | copy under a derived `uid` |
+| Contacts, events | same `uid` | patch to the backed-up properties | copy under a derived `uid`, even if the original is gone |
 | Sieve | same name | replace the content | `<name> (restored)` |
 | Identities | same address and name | update | not offered |
 | Vacation response | target has a text | replace, disabled | not offered |
 
 - Live emails are paired one to one, those in the same mailbox first, so two
   separate copies of a message stay two. Deleted ones are not: some servers give a moved message a new id, which
-  leaves tombstones of messages that still exist.
+  leaves tombstones of messages that still exist. For the same reason `replace`
+  with `--deleted` leaves a message found on the server as it is.
+- Of several items deleted under one `uid` or script name, only the last deleted
+  is restored.
+- A message that cannot be downloaded for comparison is a per-item error, not
+  imported: it could be a second copy. So is a copy the server refuses as
+  `alreadyExists` with `--into` or `duplicate`.
 - With `--into`, only what is already under `PATH` counts as existing for mail.
   A `uid` must be unique in an account, so a contact or event that also exists
   elsewhere gets a `uid` derived (UUIDv5) from the original and `PATH`: a second
@@ -528,7 +537,8 @@ Fidelity and safety:
   `Email/import` with its keywords, mailboxes and `receivedAt`.
 - Contacts and events: the native JSON minus server-set properties (`id`,
   `isOrigin`, `utcStart`, ...). Blobs are uploaded again and their `blobId`
-  rewritten. A reference whose blob is not in the backup is dropped and reported.
+  rewritten. A reference whose blob is not in the backup, or damaged there, is
+  dropped and reported; `replace` then keeps what the server has in its place.
 - Events are sent with `sendSchedulingMessages: false`: no invitations.
 - Sieve scripts are created inactive, and the vacation response disabled. The
   report names the script that was active. `replace` on the active script does

@@ -84,6 +84,23 @@ async def test_a_missing_blob_is_reported_and_retried(writable, destination):
     assert len(blob_files(destination)) == 1
 
 
+async def test_the_previous_photo_is_kept_until_the_new_one_is_saved(writable, destination):
+    profile = make_profile(destination, types=["contacts"])
+    card = writable.add_contact("A1", "Ada", **with_photo(writable.add_blob(PHOTO)))
+    await backup(profile)
+    new = writable.add_blob(b"new photo")
+    writable.failing_blobs.add(new)
+    writable.update_contact("A1", card, **with_photo(new))
+    for _ in range(2):
+        assert (await backup(profile)).exit_code == 1
+        assert [path.read_bytes() for path in blob_files(destination)] == [PHOTO]
+        assert verify_backup(destination, deep=True).problems == []
+
+    writable.failing_blobs.clear()
+    assert (await backup(profile)).exit_code == 0
+    assert [path.read_bytes() for path in blob_files(destination)] == [b"new photo"]
+
+
 async def test_a_vault_from_before_blobs_is_filled_in_once(writable, destination):
     profile = make_profile(destination, types=["contacts"])
     card = writable.add_contact("A1", "Ada", **with_photo(writable.add_blob(PHOTO)))

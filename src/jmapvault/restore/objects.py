@@ -2,7 +2,7 @@
 
 import json
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -61,6 +61,7 @@ class _Source:
     wire: dict[str, Any]
     uid: str | None
     target_id: str | None = None
+    lost_blobs: set[str] = field(default_factory=set)
 
 
 async def restore_objects(
@@ -95,6 +96,8 @@ class _Restorer:
         if options.containers:
             wanted = {c.id for c in tree.select(options.containers, self.type.noun)}
             chosen = [item for item in chosen if wanted & set(self._containers_of(item))]
+        if options.only_deleted:
+            chosen = _latest_versions(chosen)
         container_type = self.type.kind.container_type
         containers = FlatMap(
             target,
@@ -140,7 +143,6 @@ class _Restorer:
     ) -> tuple[list[_Source], list[_Source]]:
         """Split into objects to create and to replace, giving side copies their own uid."""
         options = self.target.options
-        copies = options.into is not None or options.conflict is Conflict.duplicate
         rows = await self.target.list_objects(self.object_type, ["uid", self.membership_key])
         present = {row["uid"]: row for row in rows if row.get("uid")}
         scope = containers.subtree_ids() if options.into else set()
@@ -150,13 +152,11 @@ class _Restorer:
         claimed: set[str] = set()
         for source in sources:
             row = present.get(source.uid or "")
-            if copies and source.uid and row is not None:
-                inside = scope & set(row.get(self.membership_key) or {})
-                if not inside:
-                    copy_uid = _derived_uid(source.uid, options.into)
-                    renamed[source.uid] = copy_uid
-                    source.uid = copy_uid
-                    row = present.get(copy_uid)
+            if source.uid and self._needs_own_uid(row, scope):
+                copy_uid = _derived_uid(source.uid, options.into)
+                renamed[source.uid] = copy_uid
+                source.uid = copy_uid
+                row = present.get(copy_uid)
             if row is None and source.uid not in claimed:
                 creations.append(source)
                 if source.uid:
@@ -169,6 +169,14 @@ class _Restorer:
         for source in (*creations, *replacements):
             self._apply_uids(source, renamed)
         return creations, replacements
+
+    def _needs_own_uid(self, row: dict[str, Any] | None, scope: set[str]) -> bool:
+        options = self.target.options
+        if options.into is not None:
+            return row is not None and not scope & set(row.get(self.membership_key) or {})
+        # Even when the original is gone: under its uid, the next run would take the copy
+        # for the original and make another.
+        return options.conflict is Conflict.duplicate
 
     @staticmethod
     def _apply_uids(source: _Source, renamed: dict[str, str]) -> None:
@@ -186,11 +194,13 @@ class _Restorer:
         for start in range(0, len(creations), target.batch_size):
             batch = creations[start : start + target.batch_size]
             objects = await self._prepare(containers, batch)
-            created = await target.create(method, objects, **self.type.set_arguments)
-            target.result.created += len(created)
-            for source in batch:
-                if source.item.item_id in created:
-                    self._place(containers, source)
+            by_id = {source.item.item_id: source for source in batch}
+
+            def done(item_id: str, by_id: dict[str, _Source] = by_id) -> None:
+                target.result.created += 1
+                self._place(containers, by_id[item_id])
+
+            await target.create(method, objects, done, **self.type.set_arguments)
         for start in range(0, len(replacements), target.batch_size):
             batch = replacements[start : start + target.batch_size]
             objects = await self._prepare(containers, batch)
@@ -206,7 +216,7 @@ class _Restorer:
             try:
                 membership = containers.membership(self._containers_of(item))
                 wire = {k: v for k, v in source.wire.items() if k not in self.type.server_set}
-                wire = await self._with_blobs(item, wire)
+                wire = await self._with_blobs(source, wire)
             except (JMAPError, JmapvaultError, OSError, ValueError) as error:
                 reraise_if_authentication_failure(error)
                 self.target.result.fail(item.item_id, error)
@@ -215,7 +225,9 @@ class _Restorer:
             self.target.reporter.advance(self.type.kind.data_type)
         return prepared
 
-    async def _with_blobs(self, item: Item, wire: dict[str, Any]) -> dict[str, Any]:
+    async def _with_blobs(self, source: _Source, wire: dict[str, Any]) -> dict[str, Any]:
+        """``wire`` with its blobs uploaded; those the backup cannot give are left out."""
+        item = source.item
         references = blob_references(wire)
         if not references:
             return wire
@@ -224,9 +236,14 @@ class _Restorer:
         uploaded: dict[str, str] = {}
         for blob_id, media_type in references.items():
             if blob_id not in kept:
+                source.lost_blobs.add(blob_id)
                 continue
-            data = read_kept(self.destination, store, kept[blob_id]["path"])
-            check_hash(data, kept[blob_id]["sha256"])
+            try:
+                data = read_kept(self.destination, store, kept[blob_id]["path"])
+                check_hash(data, kept[blob_id]["sha256"])
+            except JmapvaultError, OSError, ValueError:
+                source.lost_blobs.add(blob_id)
+                continue
             uploaded[blob_id] = await upload_blob(
                 self.target.client,
                 self.target.profile.retries,
@@ -234,9 +251,10 @@ class _Restorer:
                 content_type=media_type or "application/octet-stream",
                 account_id=self.target.account_id,
             )
-        if lost := len(references) - len(uploaded):
+        if lost := len(source.lost_blobs):
             self.target.result.fail(
-                item.item_id, f"restored without {lost} photo(s) or attachment(s) not in the backup"
+                item.item_id,
+                f"{lost} photo(s) or attachment(s) not restored: not in the backup or damaged",
             )
         return replace_blob_ids(wire, uploaded)
 
@@ -257,19 +275,65 @@ class _Restorer:
             if source.target_id not in current:
                 target.result.fail(source.item.item_id, "it disappeared from the server meanwhile")
                 continue
-            patch = self._patch(current[source.target_id], wanted)
+            patch = self._patch(current[source.target_id], wanted, source)
             if patch.keys() <= TIMESTAMPS:
                 target.result.skipped += 1
             else:
                 patches[source.item.item_id] = (source.target_id, patch)
-        updated = await target.update(method, patches, **self.type.set_arguments)
-        target.result.replaced += len(updated)
 
-    def _patch(self, current: dict[str, Any], wanted: dict[str, Any]) -> dict[str, Any]:
+        def done(_item_id: str) -> None:
+            target.result.replaced += 1
+
+        await target.update(method, patches, done, **self.type.set_arguments)
+
+    def _patch(
+        self, current: dict[str, Any], wanted: dict[str, Any], source: _Source
+    ) -> dict[str, Any]:
         ignored = self.type.server_set | TIMESTAMPS
+        wanted = {**wanted, **_keeping_blobs(current, wanted, source)}
         patch = {k: v for k, v in wanted.items() if current.get(k) != v}
         patch.update((k, None) for k in current if k not in wanted and k not in ignored)
         return {k.replace("~", "~0").replace("/", "~1"): v for k, v in patch.items()}
+
+
+def _latest_versions(items: list[Item]) -> list[Item]:
+    """Of several items deleted under one ``uid``, only the last one deleted."""
+    latest: dict[str, Item] = {}
+    for item in sorted(items, key=lambda i: (i.deleted_at or "", i.item_id)):
+        latest[item.meta.get("uid") or item.item_id] = item
+    return list(latest.values())
+
+
+def _keeping_blobs(
+    current: dict[str, Any], wanted: dict[str, Any], source: _Source
+) -> dict[str, Any]:
+    """The properties that lost a blob, with what the server has in place of the lost part.
+
+    The server may hold the only copy left, so a blob the backup cannot give is no reason to
+    remove one.
+    """
+    kept: dict[str, Any] = {}
+    for key, original in source.wire.items():
+        if key not in current or not _refers_to(original, source.lost_blobs):
+            continue
+        there, ours = current[key], wanted.get(key)
+        if not (isinstance(there, dict) and isinstance(original, dict) and isinstance(ours, dict)):
+            kept[key] = there
+            continue
+        lost = {
+            name for name, entry in original.items() if _refers_to({name: entry}, source.lost_blobs)
+        }
+        retained = {
+            name: entry
+            for name, entry in there.items()
+            if name in lost or (name not in original and blob_references({name: entry}))
+        }
+        kept[key] = {**ours, **retained}
+    return kept
+
+
+def _refers_to(value: Any, blob_ids: set[str]) -> bool:
+    return not blob_ids.isdisjoint(blob_references({"value": value}))
 
 
 def _derived_uid(uid: str, into: str | None) -> str:

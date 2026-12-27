@@ -11,12 +11,13 @@ import anyio
 from anyio import to_thread
 from jmap.core.errors import JMAPError
 
+from jmapvault.engine import describe_error
 from jmapvault.errors import JmapvaultError, main_failure, reraise_if_authentication_failure
 from jmapvault.export.common import parse_timestamp, read_message
 from jmapvault.export.containers import ContainerTree
 from jmapvault.restore.common import Conflict, RestoreOptions, Target, select_items
 from jmapvault.restore.containers import VOLATILE_ROLES, MailboxMap
-from jmapvault.retry import upload_blob
+from jmapvault.retry import download_blob, upload_blob
 from jmapvault.state import Item
 from jmapvault.syncers.mail import EMAIL_STATE
 
@@ -141,18 +142,34 @@ async def _match(target: Target, mailboxes: MailboxMap, sources: list[_Source]) 
     # Copies in the same mailbox pair up first, or one would take the place of another.
     take = not options.only_deleted
     paired: dict[str, dict[str, Any]] = {}
+    undecided: dict[str, JMAPError] = {}
     for together in (True, False):
         for source in sources:
             if source.item.item_id in paired:
                 continue
             wanted = {mailboxes.node(m).id for m in source.mailbox_ids} if together else None
-            if found := await present.find(source, wanted, take=take):
+            try:
+                found = await present.find(source, wanted, take=take)
+            except JMAPError as error:
+                reraise_if_authentication_failure(error)
+                undecided[source.item.item_id] = error
+                continue
+            if found:
                 paired[source.item.item_id] = found
+    # A message on the server is not a deleted one: its tombstone only says where it used to be.
+    replace = options.conflict is Conflict.replace and not options.only_deleted
     for source in sources:
         found = paired.get(source.item.item_id)
-        if found is None:
+        error = undecided.get(source.item.item_id)
+        if found is None and error is not None:
+            target.result.fail(
+                source.item.item_id,
+                "not restored: could not read a message on the server that may be the same one "
+                f"({describe_error(error)}); run the restore again",
+            )
+        elif found is None:
             plan.imports.append(source)
-        elif options.conflict is Conflict.replace and _differs(mailboxes, source, found):
+        elif replace and _differs(mailboxes, source, found):
             plan.replacements.append((source, found))
         else:
             target.result.skipped += 1
@@ -165,7 +182,7 @@ class _Present:
     def __init__(self, target: Target) -> None:
         self._target = target
         self._by_size: dict[int, list[dict[str, Any]]] = defaultdict(list)
-        self._hashes: dict[str, str | None] = {}
+        self._hashes: dict[str, str | JMAPError] = {}
 
     def add(self, row: dict[str, Any]) -> None:
         self._by_size[row.get("size") or 0].append(row)
@@ -176,15 +193,25 @@ class _Present:
         """A copy of ``source``, in one of the ``wanted`` mailboxes unless that is ``None``.
 
         ``take`` uses the copy up, so that two copies in the backup need two on the target.
+        Raises the download error when no copy is found but one could not be compared.
         """
+        unread: JMAPError | None = None
         candidates = self._by_size.get(source.size, [])
         for row in list(candidates):
             if wanted is not None and not wanted & set(row.get("mailboxIds") or {}):
                 continue
-            if await self._same(source, row):
+            try:
+                same = await self._same(source, row)
+            except JMAPError as error:
+                reraise_if_authentication_failure(error)
+                unread = error
+                continue
+            if same:
                 if take:
                     candidates.remove(row)
                 return row
+        if unread is not None:
+            raise unread
         return None
 
     async def _same(self, source: _Source, row: dict[str, Any]) -> bool:
@@ -193,16 +220,23 @@ class _Present:
             return bool(source.message_ids & there)
         return await self._hash(row) == source.sha256
 
-    async def _hash(self, row: dict[str, Any]) -> str | None:
+    async def _hash(self, row: dict[str, Any]) -> str:
         if row["id"] not in self._hashes:
             target = self._target
             try:
-                raw = await target.client.download(row["blobId"], account_id=target.account_id)
+                raw = await download_blob(
+                    target.client,
+                    target.profile.retries,
+                    row["blobId"],
+                    account_id=target.account_id,
+                )
                 self._hashes[row["id"]] = hashlib.sha256(raw).hexdigest()
             except JMAPError as error:
-                reraise_if_authentication_failure(error)
-                self._hashes[row["id"]] = None
-        return self._hashes[row["id"]]
+                self._hashes[row["id"]] = error
+        known = self._hashes[row["id"]]
+        if isinstance(known, JMAPError):
+            raise known
+        return known
 
 
 def _keywords(item: Item) -> dict[str, bool]:
@@ -241,6 +275,12 @@ def _note_volatile(target: Target, mailboxes: MailboxMap, plan: _Plan) -> None:
 async def _import(
     target: Target, destination: Path, mailboxes: MailboxMap, sources: list[_Source]
 ) -> None:
+    by_id = {source.item.item_id: source for source in sources}
+
+    def done(item_id: str) -> None:
+        target.result.created += 1
+        _place(target, mailboxes, by_id[item_id])
+
     target.reporter.start("mail", len(sources), sum(source.size for source in sources))
     try:
         for start in range(0, len(sources), target.batch_size):
@@ -252,11 +292,7 @@ async def _import(
                         group.start_soon(_upload, target, destination, mailboxes, source, uploads)
             except BaseExceptionGroup as failures:
                 raise main_failure(failures) from failures
-            created = await target.create("Email/import", uploads, key="emails")
-            target.result.created += len(created)
-            for source in batch:
-                if source.item.item_id in created:
-                    _place(target, mailboxes, source)
+            await target.create("Email/import", uploads, done, key="emails")
     finally:
         target.reporter.finish("mail")
 
@@ -307,4 +343,8 @@ async def _replace(
             continue
         patch = {"mailboxIds": membership, "keywords": _keywords(source.item)}
         patches[source.item.item_id] = (row["id"], patch)
-    target.result.replaced += len(await target.update("Email/set", patches))
+
+    def done(_item_id: str) -> None:
+        target.result.replaced += 1
+
+    await target.update("Email/set", patches, done)

@@ -86,12 +86,15 @@ being written to.
 - **Mail** keeps its content, mailboxes, keywords and received date. A message
   counts as already there when the size and `Message-ID` match (without a
   `Message-ID`, the size and content). `replace` resets its mailboxes and keywords
-  to the backed-up ones. `duplicate` imports it again on every run.
+  to the backed-up ones, except with `--deleted`: a message still on the server is
+  left as it is. `duplicate` imports it again on every run.
 - **Contacts and events** are matched by `uid`. `replace` brings back the old
-  version. With `duplicate` or `--into`, a copy of one that is still there gets
-  its own `uid`, always the same, so a second run does not add another.
-- **Photos and attachments** come back too. One missing from the backup is
-  reported, and the item is restored without it.
+  version. With `duplicate`, every copy gets its own `uid`, and so does one that is
+  still elsewhere with `--into`. It is always the same, so a second run does not
+  add another.
+- **Photos and attachments** come back too. One missing from the backup, or
+  damaged, is reported, and the item is restored without it. `replace` then keeps
+  the one on the server.
 - **No invitations are sent** for restored events.
 - **Sieve scripts** are created inactive, and the **vacation response** comes back
   disabled: turn them on yourself. `replace` on the active script takes effect at

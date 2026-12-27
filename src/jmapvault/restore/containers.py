@@ -193,7 +193,8 @@ class MailboxMap(ContainerMap):
 
 
 class FlatMap(ContainerMap):
-    """Address books or calendars. Two of the same name stay two."""
+    """Address books or calendars. Two of the same name stay two, except that one gone from
+    the server shares the target of a live one of its name."""
 
     def __init__(
         self,
@@ -208,10 +209,17 @@ class FlatMap(ContainerMap):
         self.properties = properties
         self._taken: set[str] = set()
         # All of them, in a fixed order, so names pair up the same way on every run.
-        for container in tree.containers:
+        # Live ones go first, or a removed one could take the target of its replacement.
+        live = {c.name: c.id for c in reversed(tree.containers) if not c.removed}
+        replaced = {c.id: live[c.name] for c in tree.containers if c.removed and c.name in live}
+        own = [c for c in tree.containers if c.id not in replaced]
+        own.sort(key=lambda c: c.removed)
+        for container in own:
             self._nodes[container.id] = self._match(container)
-        for container in tree.containers:
+        for container in own:
             self._default_to_default(container)
+        for container_id, live_id in replaced.items():
+            self._nodes[container_id] = self._nodes[live_id]
 
     def _resolve(self, container: Container) -> Node:
         return self._nodes[container.id]

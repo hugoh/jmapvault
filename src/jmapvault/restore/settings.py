@@ -6,7 +6,14 @@ from jmapvault.restore.common import Conflict, RestoreError, Target
 from jmapvault.store import Store
 from jmapvault.syncers.settings import SUBMISSION, VACATION
 
-IDENTITY_PROPERTIES = ("name", "replyTo", "bcc", "textSignature", "htmlSignature")
+# Each with its value when unset (RFC 8621 section 6).
+IDENTITY_PROPERTIES = {
+    "name": "",
+    "replyTo": None,
+    "bcc": None,
+    "textSignature": "",
+    "htmlSignature": "",
+}
 VACATION_TEXTS = ("subject", "textBody", "htmlBody")
 VACATION_PROPERTIES = (*VACATION_TEXTS, "fromDate", "toDate")
 SINGLETON = "singleton"
@@ -54,20 +61,30 @@ async def _restore_identities(target: Target, backed_up: list[dict[str, Any]]) -
     creations: dict[str, dict[str, Any]] = {}
     patches: dict[str, tuple[str, dict[str, Any]]] = {}
     for identity in backed_up:
-        wanted = {k: identity[k] for k in IDENTITY_PROPERTIES if identity.get(k) is not None}
+        wanted = {k: identity.get(k) or unset for k, unset in IDENTITY_PROPERTIES.items()}
         key = (identity.get("email"), identity.get("name") or "")
         same = next((r for r in present if (r.get("email"), r.get("name") or "") == key), None)
         if same is None:
-            creations[identity["id"]] = {**wanted, "email": identity["email"]}
+            creations[identity["id"]] = {
+                **{k: v for k, v in wanted.items() if v},
+                "email": identity["email"],
+            }
             continue
-        patch = {k: v for k, v in wanted.items() if same.get(k) != v}
+        patch = {k: v for k, v in wanted.items() if (same.get(k) or IDENTITY_PROPERTIES[k]) != v}
         if patch and target.options.conflict is Conflict.replace:
             patches[identity["id"]] = (same["id"], patch)
         else:
             result.skipped += 1
     if target.options.apply:
-        result.created += len(await target.create("Identity/set", creations))
-        result.replaced += len(await target.update("Identity/set", patches))
+
+        def created(_item_id: str) -> None:
+            result.created += 1
+
+        def replaced(_item_id: str) -> None:
+            result.replaced += 1
+
+        await target.create("Identity/set", creations, created)
+        await target.update("Identity/set", patches, replaced)
     else:
         result.created += len(creations)
         result.replaced += len(patches)
@@ -87,10 +104,13 @@ async def _restore_vacation(target: Target, backed_up: dict[str, Any]) -> None:
             "the account has another vacation response; --on-conflict replace overwrites it"
         )
         return
-    done = 1
-    if target.options.apply:
-        patch = {**wanted, "isEnabled": False}
-        done = len(await target.update("VacationResponse/set", {"vacation": (SINGLETON, patch)}))
-    result.replaced += done
-    if done:
+
+    def done(_item_id: str) -> None:
+        result.replaced += 1
         result.notes.append("the vacation response is restored disabled")
+
+    if not target.options.apply:
+        done("vacation")
+        return
+    patch = {**wanted, "isEnabled": False}
+    await target.update("VacationResponse/set", {"vacation": (SINGLETON, patch)}, done)

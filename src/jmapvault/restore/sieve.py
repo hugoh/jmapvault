@@ -21,16 +21,17 @@ async def restore_sieve(target: Target, destination: Path, items: list[Item]) ->
     options, result = target.options, target.result
     chosen = _choose([item for item in items if item.data_type == SCRIPT_STATE], target)
     present = {row.get("name"): row["id"] for row in await target.get_all(SCRIPT_STATE)}
+    claimed: set[str] = set()
     creations: dict[str, tuple[Item, str]] = {}
     replacements: dict[str, tuple[Item, str]] = {}
     for item in chosen:
         name = item.meta.get("name") or item.item_id
         if name in present and options.conflict is Conflict.duplicate:
             name += COPY_SUFFIX
-        if name not in present:
+        if name not in present and name not in claimed:
             creations[item.item_id] = (item, name)
-            present[name] = item.item_id
-        elif options.conflict is Conflict.replace:
+            claimed.add(name)
+        elif name in present and options.conflict is Conflict.replace:
             replacements[item.item_id] = (item, present[name])
         else:
             result.skipped += 1
@@ -46,14 +47,21 @@ async def restore_sieve(target: Target, destination: Path, items: list[Item]) ->
     for item_id, (item, name) in creations.items():
         if blob_id := await _upload(target, destination, item):
             objects[item_id] = {"name": name, "blobId": blob_id}
-    created = await target.create("SieveScript/set", objects)
-    result.created = len(created)
-    result.placements.update(objects[item_id]["name"] for item_id in created)
+
+    def created(item_id: str) -> None:
+        result.created += 1
+        result.placements[objects[item_id]["name"]] += 1
+
+    await target.create("SieveScript/set", objects, created)
     patches: dict[str, tuple[str, dict[str, Any]]] = {}
     for item_id, (item, target_id) in replacements.items():
         if blob_id := await _upload(target, destination, item):
             patches[item_id] = (target_id, {"blobId": blob_id})
-    result.replaced = len(await target.update("SieveScript/set", patches))
+
+    def replaced(_item_id: str) -> None:
+        result.replaced += 1
+
+    await target.update("SieveScript/set", patches, replaced)
 
 
 def _choose(items: list[Item], target: Target) -> list[Item]:
@@ -65,9 +73,13 @@ def _choose(items: list[Item], target: Target) -> list[Item]:
     if target.options.containers:
         wanted = set(target.options.containers)
         chosen = [item for item in chosen if wanted & {item.item_id, item.meta.get("name")}]
+    if not target.options.only_deleted:
+        return chosen
     # Of several versions deleted under one name, the latest is the one to have.
-    chosen.sort(key=lambda item: (item.deleted_at or "", item.item_id), reverse=True)
-    return chosen
+    latest: dict[str, Item] = {}
+    for item in sorted(chosen, key=lambda item: (item.deleted_at or "", item.item_id)):
+        latest[item.meta.get("name") or item.item_id] = item
+    return list(latest.values())
 
 
 async def _upload(target: Target, destination: Path, item: Item) -> str | None:

@@ -2,10 +2,10 @@
 
 import tomllib
 from collections import Counter
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
-from enum import StrEnum
+from enum import Enum, StrEnum, auto
 from pathlib import Path
 from typing import Any
 
@@ -58,6 +58,11 @@ class RestoreOptions:
     @property
     def only_deleted(self) -> bool:
         return self.deleted or self.deleted_since is not None
+
+    @property
+    def wants_copies(self) -> bool:
+        """Whether an item is written even though the account has it already."""
+        return self.into is not None or self.conflict is Conflict.duplicate
 
     @property
     def is_filtered(self) -> bool:
@@ -170,16 +175,17 @@ class Target:
         self,
         method: str,
         objects: Mapping[str, dict[str, Any]],
+        done: Callable[[str], None],
         *,
         key: str = "create",
         **extra: Any,
-    ) -> dict[str, str]:
-        """Create objects named by backup id and return the new ids of those that worked.
+    ) -> None:
+        """Create objects named by backup id, calling ``done`` with the id of each one made.
 
+        It is called before a refusal ends the restore, so the report has all that was done.
         The others are recorded as problems, except those already there, which are counted
         as skipped.
         """
-        created: dict[str, str] = {}
         names = list(objects)
         for start in range(0, len(names), self.batch_size):
             batch = {f"r{n}": name for n, name in enumerate(names[start : start + self.batch_size])}
@@ -187,18 +193,22 @@ class Target:
             response = await self._write(method, arguments, batch.values())
             if response is None:
                 continue
+            refused: dict[str, dict[str, Any] | None] = {}
             for alias, name in batch.items():
                 if alias in response.created:
-                    created[name] = response.created[alias].id
+                    done(name)
                 else:
-                    self._refused(name, response.not_created.get(alias))
-        return created
+                    refused[name] = response.not_created.get(alias)
+            self._refused(refused)
 
     async def update(
-        self, method: str, patches: Mapping[str, tuple[str, dict[str, Any]]], **extra: Any
-    ) -> set[str]:
-        """Apply ``backup id -> (target id, patch)``; return the backup ids that worked."""
-        updated: set[str] = set()
+        self,
+        method: str,
+        patches: Mapping[str, tuple[str, dict[str, Any]]],
+        done: Callable[[str], None],
+        **extra: Any,
+    ) -> None:
+        """Apply ``backup id -> (target id, patch)``; ``done`` is as for ``create``."""
         names = list(patches)
         for start in range(0, len(names), self.batch_size):
             batch = names[start : start + self.batch_size]
@@ -206,13 +216,14 @@ class Target:
             response = await self._write(method, arguments, batch)
             if response is None:
                 continue
+            refused: dict[str, dict[str, Any] | None] = {}
             for name in batch:
                 target_id = patches[name][0]
                 if target_id in response.updated:
-                    updated.add(name)
+                    done(name)
                 else:
-                    self._refused(name, response.not_updated.get(target_id))
-        return updated
+                    refused[name] = response.not_updated.get(target_id)
+            self._refused(refused)
 
     async def _write(self, method: str, arguments: dict[str, Any], names: Iterable[str]) -> Any:
         try:
@@ -229,14 +240,22 @@ class Target:
         # jmaplib has no response model registered for Email/import.
         return EmailImportResponse.model_validate(response) if type(response) is dict else response
 
-    def _refused(self, name: str, error: dict[str, Any] | None) -> None:
-        kind = (error or {}).get("type", "no answer for this item")
-        if kind == "alreadyExists":
-            self.result.skipped += 1
-            return
-        self.result.fail(name, describe_refusal(error))
-        if kind in HOPELESS_SET_ERRORS:
-            raise RestoreError(f"the target account cannot take more: {describe_refusal(error)}")
+    def _refused(self, errors: Mapping[str, dict[str, Any] | None]) -> None:
+        hopeless: str | None = None
+        for name, error in errors.items():
+            kind = (error or {}).get("type")
+            if kind != "alreadyExists":
+                self.result.fail(name, describe_refusal(error))
+            elif self.options.wants_copies:
+                self.result.fail(
+                    name, "not restored: the server has it already and refuses a second copy"
+                )
+            else:
+                self.result.skipped += 1
+            if kind in HOPELESS_SET_ERRORS:
+                hopeless = hopeless or describe_refusal(error)
+        if hopeless is not None:
+            raise RestoreError(f"the target account cannot take more: {hopeless}")
 
 
 def describe_refusal(error: Mapping[str, Any] | None) -> str:
@@ -289,25 +308,40 @@ def choose_target_account(
     requested: str | None,
 ) -> Id:
     session = client.session
+    primary = (
+        session.primary_account_for(capability)
+        or session.primary_account_for(CORE_URN)
+        or session.implied_account()
+    )
+    identity = _compare_identity(destination, profile)
     if requested is not None:
         if requested not in session.accounts:
             raise RestoreError(
                 f"account {requested!r} not on the server; known: {', '.join(session.accounts)}"
             )
         chosen = Id(requested)
-    elif source is not None and source in session.accounts and _same_identity(destination, profile):
+    elif (
+        source is not None
+        and source in session.accounts
+        and (identity is _Identity.same or (identity is _Identity.unsure and source == primary))
+    ):
         chosen = Id(source)
+    elif source is not None and identity is not _Identity.different:
+        # It may be a shared account, whose data must not land in the personal one.
+        reason = (
+            "may not be the same one on this server"
+            if source in session.accounts
+            else "is not on the server"
+        )
+        raise RestoreError(
+            f"the backed-up account {source} {reason}; say where to restore with --to-account"
+        )
     elif len(source_accounts) > 1:
         raise RestoreError(
             f"the backup holds several accounts ({', '.join(sorted(source_accounts))}); "
             "say where to restore with --to-account"
         )
     else:
-        primary = (
-            session.primary_account_for(capability)
-            or session.primary_account_for(CORE_URN)
-            or session.implied_account()
-        )
         if primary is None:
             raise RestoreError("the server names no primary account; pass --to-account")
         chosen = primary
@@ -319,9 +353,20 @@ def choose_target_account(
     return chosen
 
 
-def _same_identity(destination: Path, profile: ProfileConfig) -> bool:
+class _Identity(Enum):
+    same = auto()
+    unsure = auto()  # the same user, with a server recorded or configured, but not both
+    different = auto()
+
+
+def _compare_identity(destination: Path, profile: ProfileConfig) -> _Identity:
     try:
         recorded = tomllib.loads(meta_path(destination).read_text())
     except OSError, ValueError:
-        return False
-    return recorded.get("user") == profile.user and recorded.get("server") == profile.server
+        return _Identity.different
+    if recorded.get("user") != profile.user:
+        return _Identity.different
+    server = recorded.get("server")
+    if server == profile.server:
+        return _Identity.same
+    return _Identity.different if server and profile.server else _Identity.unsure

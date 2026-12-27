@@ -320,8 +320,17 @@ class ObjectSyncer(PlannedSyncer):
                 ctx.record_error(f"export not written: {describe_error(error)}", item_id=object_id)
             else:
                 files.append(export_path)
-        files.extend(dict.fromkeys(blob["path"] for blob in blobs.stored.values()))
         existing = ctx.state.get_item(ctx.account_id, self.kind.object_type, object_id)
+        kept = blobs.stored
+        if blobs.missing and existing is not None:
+            # Until the new blobs are saved, the previous ones are the only copy there is.
+            previous = existing.meta.get("blobs") or {}
+            kept = {
+                blob_id: blob
+                for blob_id, blob in previous.items()
+                if ctx.store.absolute(blob["path"]).is_file()
+            } | kept
+        files.extend(dict.fromkeys(blob["path"] for blob in kept.values()))
         self._remove_relocated(ctx, existing, files)
         if existing is None or existing.deleted_at is not None:
             ctx.stats.new += 1
@@ -332,7 +341,7 @@ class ObjectSyncer(PlannedSyncer):
             self.kind.membership_key: container_ids,
             "uid": wire.get("uid"),
             "files": files,
-            "blobs": blobs.stored,
+            "blobs": kept,
         }
         if blobs.missing:
             meta["missingBlobs"] = sorted(blobs.missing)
