@@ -14,7 +14,15 @@ from jmapvault.exit_codes import ExitCode
 from jmapvault.lock import LOCK_FILE
 from jmapvault.meta import META_DIR
 from jmapvault.state import Item, StateDB, state_db_path
-from jmapvault.store import TEMP_SUFFIX, TRASH_DIR, ZSTD_SUFFIX, Store, decode_component
+from jmapvault.store import (
+    TEMP_SUFFIX,
+    TRASH_DIR,
+    ZSTD_SUFFIX,
+    Store,
+    decode_component,
+    require_readable,
+    require_zstandard,
+)
 from jmapvault.syncers.mail import EMAIL_STATE
 from jmapvault.syncers.retire import item_files
 
@@ -67,6 +75,8 @@ def verify_backup(destination: Path, *, deep: bool) -> VerifyReport:
         if not report.integrity_ok:
             return report
         items = db.all_items()
+    if deep:
+        require_readable(item.path for item in items)
     _Verifier(destination, report, deep).run(items)
     return report
 
@@ -89,9 +99,8 @@ def _lock_is_held(destination: Path) -> bool:
 def _content_sha256(path: Path) -> str:
     digest = hashlib.sha256()
     if path.name.endswith(ZSTD_SUFFIX):
-        import zstandard
-
-        with path.open("rb") as handle, zstandard.ZstdDecompressor().stream_reader(handle) as src:
+        decompressor = require_zstandard().ZstdDecompressor()
+        with path.open("rb") as handle, decompressor.stream_reader(handle) as src:
             while chunk := src.read(READ_CHUNK):
                 digest.update(chunk)
     else:

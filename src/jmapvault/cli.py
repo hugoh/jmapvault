@@ -43,7 +43,7 @@ from jmapvault.export import (
 )
 from jmapvault.export.view import render_export_result
 from jmapvault.logging_setup import LogFormat, configure_logging
-from jmapvault.meta import ensure_meta
+from jmapvault.meta import check_meta, ensure_meta
 from jmapvault.oauth import login_oauth
 from jmapvault.progress import ProgressMode, choose_reporter
 from jmapvault.runreport import RunReport, run_report_path
@@ -244,7 +244,7 @@ def _backup_profile(
 
     try:
         if not dry_run:
-            ensure_meta(profile.destination, server=profile.server, user=profile.user)
+            check_meta(profile.destination, server=profile.server, user=profile.user)
         with reporter:
             report = _connect_and_run(profile, run, use_env=use_env)
     except (OSError, sqlite3.Error) as error:
@@ -291,7 +291,7 @@ def status(ctx: typer.Context) -> None:
         console.print("No runs recorded yet.")
         return
     try:
-        with StateDB(db_path) as db:
+        with StateDB(db_path, read_only=True) as db:
             render_status(db, console)
     except (OSError, sqlite3.Error) as error:
         raise _fail_unexpected(error) from error
@@ -455,6 +455,7 @@ def init(
         if store_in_keyring:
             secret = typer.prompt("Secret", hide_input=True, confirmation_prompt=True)
             store_secret(profile, secret)
+            _warn_if_secret_is_shadowed(profile)
         config.profiles[name] = profile
         save_config(config, options.config_path)
     except (OSError, sqlite3.Error) as error:
@@ -502,6 +503,7 @@ def auth_set(
             )
         secret = _read_secret_from_stdin() if from_stdin else _prompt_secret()
         store_secret(profile, secret)
+        _warn_if_secret_is_shadowed(profile)
         config.profiles[name] = _merged_profile(
             config, name, {"credential": "keyring"}, options.config_path
         )
@@ -511,6 +513,15 @@ def auth_set(
     except JmapvaultError as error:
         raise _fail(str(error)) from error
     typer.echo(f"Secret for profile {name!r} stored in the keyring")
+
+
+def _warn_if_secret_is_shadowed(profile: ProfileConfig) -> None:
+    if profile.password_command:
+        typer.echo(
+            "warning: the profile's password_command takes precedence over the keyring; "
+            "remove it from the config to use the stored secret",
+            err=True,
+        )
 
 
 def _prompt_secret() -> str:

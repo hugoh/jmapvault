@@ -28,6 +28,19 @@ def ensure_meta(destination: Path, *, server: str | None, user: str) -> None:
     atomic_write_bytes(path, tomli_w.dumps(meta).encode())
 
 
+def check_meta(destination: Path, *, server: str | None, user: str) -> None:
+    """Refuse a destination ``init`` never prepared: most likely a disk not mounted,
+    where a run would silently start a new full backup."""
+    path = meta_path(destination)
+    if not path.exists():
+        raise ConfigError(
+            f"{destination} holds no backup ({META_DIR}/{META_FILE} is missing). If it is on "
+            "another disk, check that it is mounted; to start a new backup there, run "
+            "`jmapvault --profile NAME init`"
+        )
+    _check_identity(path, server=server, user=user)
+
+
 def _check_identity(path: Path, *, server: str | None, user: str) -> None:
     try:
         recorded = tomllib.loads(path.read_text())

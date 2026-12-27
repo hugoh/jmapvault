@@ -469,6 +469,12 @@ class StateDB:
             (self._now(), exit_code, json.dumps(stats), json.dumps(errors), run_id),
         )
 
+    def prune_runs(self, keep: int) -> None:
+        self._connection.execute(
+            "DELETE FROM runs WHERE id NOT IN (SELECT id FROM runs ORDER BY id DESC LIMIT ?)",
+            (keep,),
+        )
+
     def recent_runs(self, limit: int = 5) -> list[RunRow]:
         rows = self._connection.execute(
             "SELECT * FROM runs ORDER BY id DESC LIMIT ?", (limit,)

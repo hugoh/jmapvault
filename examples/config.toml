@@ -1,6 +1,7 @@
 # Copy to ~/.config/jmapvault/config.toml (Linux) or
 # ~/Library/Application Support/jmapvault/config.toml (macOS),
-# or point JMAPVAULT_CONFIG / --config at it.
+# or point JMAPVAULT_CONFIG / --config at it. Then run
+# `jmapvault --profile personal init` once to prepare the destination.
 
 [profiles.personal]
 # Omit to discover the server from the domain of `user`.
@@ -29,7 +30,7 @@ max_wait_seconds = 60.0  # longest single wait, Retry-After included
 
 [profiles.personal.mail]
 compress = "none"  # none | zstd; keep "none" with restic/borg
-exports = []  # Maildir export is not implemented yet
+exports = []  # must stay empty; use `jmapvault export mail` for Maildir or mbox
 # Mailboxes not to back up; each also covers its subfolders. Paths use shell
 # wildcards within one level (`*` never crosses `/`). Roles are JMAP roles.
 # Check the result with `jmapvault containers`.

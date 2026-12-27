@@ -4,6 +4,7 @@ import pytest
 
 from jmapvault.lock import LockHeldError, run_lock
 from jmapvault.state import StateDB, state_db_path
+from jmapvault.store import CompressionUnavailableError
 from tests.fake_jmap import CONTACTS
 from tests.mail_helpers import (
     RAW_1,
@@ -398,3 +399,27 @@ async def test_reporter_is_told_each_phase_of_a_run(server, destination):
     assert any("A1 mail: saved" in m and "mailboxes" in m for m in messages)
     assert any("A1 mail: done" in m for m in messages)
     assert messages[-1].startswith("backup finished")
+
+
+@pytest.mark.parametrize("dry_run", [False, True])
+async def test_compression_without_zstandard_fails_the_run_up_front(
+    server, destination, monkeypatch, dry_run
+):
+    server.add_email("A1", b"one\r\n")
+    monkeypatch.setattr("jmapvault.store._zstandard", lambda: None)
+    profile = make_profile(destination, types=["mail", "contacts"], mail={"compress": "zstd"})
+
+    with pytest.raises(CompressionUnavailableError, match="zstandard"):
+        await backup(profile, dry_run=dry_run)
+
+    assert not destination.exists()
+    assert (await backup(profile, only={"contacts"}, dry_run=dry_run)).exit_code == 0
+
+
+async def test_a_run_prunes_the_oldest_run_records(server, destination, monkeypatch):
+    monkeypatch.setattr("jmapvault.engine.KEPT_RUNS", 2)
+    for _ in range(4):
+        await backup(make_profile(destination))
+
+    with StateDB(state_db_path(destination)) as db:
+        assert [run.id for run in db.recent_runs(10)] == [4, 3]

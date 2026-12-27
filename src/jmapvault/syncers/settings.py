@@ -64,7 +64,10 @@ class SettingsSyncer:
             value: Any = (rows[0] if rows else None) if name == "vacation" else rows
             if value is None:
                 continue
-            plan.files[name] = json_bytes(value)
+            try:
+                plan.files[name] = json_bytes(value)
+            except UnicodeEncodeError as error:  # an unpaired surrogate, from raw_call
+                ctx.record_error(f"{method}: {describe_error(error)}")
         plan.changed = [name for name, data in plan.files.items() if self._differs(ctx, name, data)]
         plan.count = len(plan.changed)
         plan.summary = f"{plan.count} settings files to write"

@@ -170,10 +170,14 @@ def _add_recurrence(vevent: Event, event: Mapping[str, Any]) -> None:
     all_day = _all_day(event)
     rules = [event["recurrenceRule"]] if event.get("recurrenceRule") else []
     rules.extend(event.get("recurrenceRules") or [])
-    for rule in rules:
-        recur = _recur(rule, zone, all_day=all_day)
-        if recur is not None:
-            vevent.add("rrule", recur)
+    # EXRULE is deprecated by RFC 5545, but it is the only equivalent short of
+    # expanding the rule into EXDATEs.
+    exclusions = event.get("excludedRecurrenceRules") or []
+    for name, group in (("rrule", rules), ("exrule", exclusions)):
+        for rule in group:
+            recur = _recur(rule, zone, all_day=all_day)
+            if recur is not None:
+                vevent.add(name, recur)
     excluded, included = [], []
     for key, patch in sorted((event.get("recurrenceOverrides") or {}).items()):
         moment = _local(key, zone, all_day=all_day)
@@ -225,21 +229,23 @@ def _until(value: str, zone: tzinfo | None, *, all_day: bool) -> str:
 
 
 def _add_participants(vevent: Event, event: Mapping[str, Any]) -> None:
-    organizer = event.get("organizerCalendarAddress")
-    attendees: list[vCalAddress] = []
-    for _, participant in sorted((event.get("participants") or {}).items()):
-        address = _participant_address(participant)
-        if address is None:
-            continue
-        roles = participant.get("roles") or {}
-        if roles.get("owner"):
-            vevent.add("organizer", _address(address, participant), encode=False)
-        if roles.get("attendee") or not roles.get("owner"):
-            attendees.append(_attendee(address, participant, roles))
-    if organizer and "organizer" not in vevent:
-        vevent.add("organizer", vCalAddress(organizer), encode=False)
-    for attendee in attendees:
-        vevent.add("attendee", attendee, encode=False)
+    """ORGANIZER may appear only once: other owners are written as attendees."""
+    declared = event.get("organizerCalendarAddress")
+    people = [
+        (address, participant, participant.get("roles") or {})
+        for _, participant in sorted((event.get("participants") or {}).items())
+        if (address := _participant_address(participant)) is not None
+    ]
+    owners = [person for person in people if person[2].get("owner")]
+    organizer = next((o for o in owners if o[0] == declared), owners[0] if owners else None)
+    if organizer is not None:
+        vevent.add("organizer", _address(organizer[0], organizer[1]), encode=False)
+    elif declared:
+        vevent.add("organizer", vCalAddress(declared), encode=False)
+    for person in people:
+        address, participant, roles = person
+        if roles.get("attendee") or person is not organizer:
+            vevent.add("attendee", _attendee(address, participant, roles), encode=False)
 
 
 def _participant_address(participant: Mapping[str, Any]) -> str | None:

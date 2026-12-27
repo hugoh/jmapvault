@@ -15,9 +15,16 @@ from jmapvault.config import ProfileConfig
 from jmapvault.errors import AuthenticationFailed, authentication_failure
 from jmapvault.exit_codes import ExitCode
 from jmapvault.lock import run_lock
-from jmapvault.runreport import ErrorEntry, RunReport, TypeStats, write_run_report
+from jmapvault.runreport import (
+    KEPT_RUNS,
+    ErrorEntry,
+    RunReport,
+    TypeStats,
+    prune_run_reports,
+    write_run_report,
+)
 from jmapvault.state import IN_MEMORY, StateDB, state_db_path, utc_now
-from jmapvault.store import Store, remove_stale_temp_files
+from jmapvault.store import Store, remove_stale_temp_files, require_zstandard
 
 logger = logging.getLogger(__name__)
 
@@ -147,6 +154,12 @@ async def run_backup(
     """
     from jmapvault.syncers import default_syncers
 
+    if (
+        profile.mail.compress == "zstd"
+        and "mail" in profile.types
+        and (only is None or "mail" in only)
+    ):
+        require_zstandard()  # else every single email would fail on its own
     syncers = default_syncers()
     destination = profile.destination
     if dry_run:
@@ -172,6 +185,8 @@ async def run_backup(
             errors=report.errors_payload(),
         )
         write_run_report(destination, report)
+        state.prune_runs(KEPT_RUNS)
+        prune_run_reports(destination, KEPT_RUNS)
     return report
 
 
@@ -295,19 +310,28 @@ def _report_unavailable(
     Many servers lack some of the default types, so this is a warning when the profile
     lists the type and an info line otherwise. It is an error when the backup already
     holds items of that type for a chosen account: the server or the credential then
-    lost access to data that used to be backed up.
+    lost access to data that used to be backed up. With ``accounts = "all"`` every stored
+    account counts as chosen, so one that left the session altogether is reported too.
     """
     for syncer in selected:
         covered = {account_id for other, account_id in planned if other is syncer}
         chosen = _chosen_accounts(syncer, profile, session, known_accounts)
         stored = state.accounts_with_items(syncer.object_type) if syncer.object_type else set()
         # Without a primary account there is nothing to compare with: any stored one counts.
-        lost = sorted((stored & set(chosen) if chosen else stored) - covered)
+        any_stored = profile.accounts == "all" or not chosen
+        lost = sorted((stored if any_stored else stored & set(chosen)) - covered)
         for account_id in lost:
-            message = (
-                f"{syncer.data_type} is no longer offered by the server for this account; "
-                "its backup is not being updated (check the credential's permissions)"
-            )
+            if account_id in session.accounts:
+                message = (
+                    f"{syncer.data_type} is no longer offered by the server for this account; "
+                    "its backup is not being updated (check the credential's permissions)"
+                )
+            else:
+                message = (
+                    f"the account is no longer in the session; its {syncer.data_type} backup is "
+                    "not being updated (if that is expected, list the accounts to back up in "
+                    "`accounts`)"
+                )
             extra = {"account": account_id, "data_type": syncer.data_type}
             logger.warning(message, extra=extra)
             errors.append(

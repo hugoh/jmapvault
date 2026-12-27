@@ -14,7 +14,7 @@ from jmapvault.cli import app
 from jmapvault.config import load_config, save_config
 from jmapvault.exit_codes import ExitCode
 from jmapvault.lock import run_lock
-from jmapvault.state import StateDB, state_db_path
+from jmapvault.state import MIGRATIONS, StateDB, state_db_path
 from tests.fake_jmap import FakeJMAPServer
 
 runner = CliRunner()
@@ -766,7 +766,7 @@ def test_unwritable_destination_exits_2_without_traceback(configured, server, mo
     def refuse(*args, **kwargs):
         raise PermissionError(13, "Permission denied", "/backup")
 
-    monkeypatch.setattr("jmapvault.cli.ensure_meta", refuse)
+    monkeypatch.setattr("jmapvault.cli.check_meta", refuse)
 
     result = invoke(configured, "backup", "--progress", "none")
 
@@ -888,3 +888,60 @@ def test_containers_refuses_a_type_the_profile_does_not_back_up(
 
     assert result.exit_code == ExitCode.FATAL
     assert "calendars not in the profile's types" in result.output
+
+
+@pytest.mark.parametrize("command", [["auth", "set"], ["init", "--store-in-keyring"]])
+@pytest.mark.parametrize("shadowed", [True, False])
+def test_storing_a_secret_warns_when_password_command_wins(
+    config_path, destination, command, shadowed
+):
+    extra = ["--password-command", "echo x"] if shadowed else []
+    invoke(config_path, "--profile", "p", *init_args(destination, *extra))
+
+    result = invoke(config_path, "--profile", "p", *command, input="pw\npw\n")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert ("password_command takes precedence" in result.stderr) is shadowed
+
+
+def test_status_does_not_change_the_state_database(config_path, destination):
+    invoke(config_path, *init_args(destination))
+    path = state_db_path(destination)
+    connection = sqlite3.connect(path)
+    MIGRATIONS[0](connection)
+    connection.execute("PRAGMA user_version = 1")
+    connection.commit()
+    connection.close()
+    before = path.read_bytes()
+
+    result = invoke(config_path, "status")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert path.read_bytes() == before
+
+
+def test_status_during_a_run_sees_uncheckpointed_writes(config_path, destination):
+    invoke(config_path, *init_args(destination))
+    with StateDB(state_db_path(destination)) as db:
+        db.set_sync_state("acct1", "Email", "state-xyz")
+
+        result = invoke(config_path, "status")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert "state-xyz" in result.output
+
+
+def test_backup_refuses_a_destination_that_is_not_there_until_init(configured, destination, server):
+    shutil.rmtree(destination)
+    destination.mkdir()  # an empty mount point
+    config = configured.read_text()
+
+    result = invoke(configured, "backup", "--progress", "none")
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "mounted" in " ".join(result.output.split())
+    assert list(destination.iterdir()) == []
+
+    assert invoke(configured, "--profile", "p", "init").exit_code == ExitCode.OK
+    assert configured.read_text() == config
+    assert invoke(configured, "backup", "--progress", "none").exit_code == ExitCode.OK

@@ -1,3 +1,4 @@
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -8,6 +9,8 @@ from jmapvault.meta import META_DIR
 from jmapvault.store import atomic_write_json
 
 RUNS_DIR = "runs"
+KEPT_RUNS = 1000
+_REPORT_NAME = re.compile(r"\d{4}-\d\d-\d\dT\d\d-\d\d-\d\dZ\.json")
 
 
 class TypeStats(BaseModel):
@@ -53,3 +56,11 @@ def write_run_report(destination: Path, report: RunReport) -> Path:
     path = run_report_path(destination, report.started_at)
     atomic_write_json(path, report.model_dump(mode="json"))
     return path
+
+
+def prune_run_reports(destination: Path, keep: int) -> None:
+    """Delete all but the newest ``keep`` reports; their names sort by date."""
+    directory = destination / META_DIR / RUNS_DIR
+    reports = sorted(path for path in directory.iterdir() if _REPORT_NAME.fullmatch(path.name))
+    for old in reports[: max(len(reports) - keep, 0)]:
+        old.unlink(missing_ok=True)

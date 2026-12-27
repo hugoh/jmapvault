@@ -43,7 +43,8 @@ class ObjectSyncer(PlannedSyncer):
     live objects without their export file are refetched so it gets written.
 
     Objects only in containers excluded by ``kind.rules`` are not written; ones
-    already stored are left as they are (see ``syncers.exclusions``).
+    already stored keep their files, and only their recorded membership follows the
+    server, which is what ``remove_excluded`` goes by (see ``syncers.exclusions``).
     """
 
     capabilities: tuple[str, ...]
@@ -74,9 +75,17 @@ class ObjectSyncer(PlannedSyncer):
     def _has_export(self, item: Item) -> bool:
         return any(path.endswith(self.export_suffix) for path in item_files(item))
 
-    def _is_stored(self, ctx: SyncContext, object_id: str) -> bool:
+    async def screen(self, ctx: SyncContext, plan: SyncPlan, exclusions: Exclusions) -> None:
+        """Screen new objects only: a stored one is fetched, to record a move."""
+        stored = [i for i in plan.missing_ids if self._stored(ctx, i)]
+        known = set(stored)
+        plan.missing_ids = [i for i in plan.missing_ids if i not in known]
+        await super().screen(ctx, plan, exclusions)
+        plan.missing_ids = [*stored, *plan.missing_ids]
+
+    def _stored(self, ctx: SyncContext, object_id: str) -> Item | None:
         item = ctx.state.get_item(ctx.account_id, self.kind.object_type, object_id)
-        return item is not None and item.deleted_at is None
+        return item if item is not None and item.deleted_at is None else None
 
     def item_present(self, ctx: SyncContext, item: Item | None) -> bool:
         if item is None or item.deleted_at is not None:
@@ -153,13 +162,17 @@ class ObjectSyncer(PlannedSyncer):
     ) -> None:
         fetched = await fetch_objects(ctx, self.kind.object_type, object_ids, outcome)
         ctx.reporter.advance(self.data_type, len(fetched.not_found) + fetched.failed)
-        stored: list[tuple[str, str, str, dict[str, Any]]] = []
+        stored: list[tuple[str, str, str | None, dict[str, Any]]] = []
         for obj in fetched.items:
             assert obj.id is not None
             wire = obj.to_wire()
             if excludes(exclusions, wire.get(self.kind.membership_key)):
-                if not self._is_stored(ctx, obj.id):
+                existing = self._stored(ctx, obj.id)
+                if existing is None:
                     ctx.stats.excluded += 1
+                else:
+                    meta = {**existing.meta, self.kind.membership_key: self._container_ids(wire)}
+                    stored.append((obj.id, existing.path, existing.sha256, meta))
                 ctx.reporter.advance(self.data_type)
                 continue
             try:
@@ -178,6 +191,10 @@ class ObjectSyncer(PlannedSyncer):
                     meta=meta,
                 )
 
+    def _container_ids(self, wire: dict[str, Any]) -> list[str]:
+        membership = wire.get(self.kind.membership_key) or {}
+        return sorted(key for key, member in membership.items() if member)
+
     def _write_object(
         self, ctx: SyncContext, object_id: str, wire: dict[str, Any]
     ) -> tuple[str, str, str, dict[str, Any]]:
@@ -186,9 +203,7 @@ class ObjectSyncer(PlannedSyncer):
         The JSON is still recorded so ``items`` matches what is on disk; a missing
         export is written again by a later run (see ``extra_ids``).
         """
-        container_ids = sorted(
-            key for key, member in wire.get(self.kind.membership_key, {}).items() if member
-        )
+        container_ids = self._container_ids(wire)
         if not container_ids:
             raise ValueError(f"{self.data_type} object belongs to no container")
         data = json_bytes(wire)
