@@ -11,7 +11,7 @@ The command is `jmapvault`; `jvault` is a short alias.
 
 ## Status
 
-Alpha. Formats and config keys may still change. Calendar backup is beta: it
+Beta. Formats and config keys may still change. Calendar backup is beta: it
 relies on `draft-ietf-jmap-calendars`, which is not final. There is no restore
 command yet; the native JSON formats are kept so one can be added.
 
