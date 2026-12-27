@@ -35,6 +35,28 @@ jobs:
     with:
       pre-hk: uv sync --locked
 
+  # hk runs the unit tests on one Python version; this covers every supported one.
+  test:
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: hugoh/gh-workflows/setup@a685ca182ddd031c5e2855e0d4d0a806725a365f # v1.50.2
+
+      - name: Run the unit tests
+        env:
+          PYTHON_VERSION: ${{ matrix.python }}
+        run: uv run --locked --python "$PYTHON_VERSION" pytest
+
   integration:
     timeout-minutes: 10
     runs-on: ubuntu-latest
@@ -65,10 +87,9 @@ jobs:
   # The single required status check, and the only thing `release` waits for.
   # Every job that must pass before merging or releasing goes in `needs`;
   # jobs that only run after it are downstream and must not be listed here.
-  # hk's `ci` profile already runs the repo's unit tests.
   ci-gate:
     if: always()
-    needs: [hk, integration, site]
+    needs: [hk, test, integration, site]
     timeout-minutes: 2
     runs-on: ubuntu-latest
     permissions: {}
