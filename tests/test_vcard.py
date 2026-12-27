@@ -9,7 +9,7 @@ def lines(card: dict) -> list[str]:
 
 
 def test_escape_text_handles_special_characters_and_newlines():
-    assert escape_text("a,b;c\\d") == "a\\,b\;c\\\\d"
+    assert escape_text("a,b;c\\d") == "a\\,b\\;c\\\\d"
     assert escape_text("one\ntwo\r\nthree\rfour") == "one\\ntwo\\nthree\\nfour"
 
 
@@ -127,9 +127,9 @@ def test_values_are_escaped():
         "organizations": {"o": {"name": "A,B;C"}},
     }
     result = lines(card)
-    assert "FN:Lovelace\\, Ada\; Countess" in result
-    assert "NOTE:line one\\nline two\\, with \; and \\\\" in result
-    assert "ORG:A\\,B\;C" in result
+    assert "FN:Lovelace\\, Ada\\; Countess" in result
+    assert "NOTE:line one\\nline two\\, with \\; and \\\\" in result
+    assert "ORG:A\\,B\\;C" in result
 
 
 def test_address_maps_components_to_adr():
