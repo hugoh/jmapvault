@@ -390,8 +390,9 @@ When rules are configured, or were in force on the last run, `plan()` fetches
 - drops missing objects that are only in excluded containers, using one
   `/get` of the membership property (mail adds `size`, for progress); the
   fetch path filters again for objects moved since. Stored contacts and
-  events in excluded containers are not rewritten, and the export back-fill
-  skips them;
+  events in excluded containers are not rewritten (only their membership in
+  `meta` is updated, so a move is noticed), and the export back-fill skips
+  them;
 - with `allow_delete = true`, tombstones live items whose stored membership
   is all excluded, in the run's final transaction; the normal grace period
   and purge then apply. With `allow_delete = false` they stay and are never

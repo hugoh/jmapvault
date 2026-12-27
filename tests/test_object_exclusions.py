@@ -233,3 +233,38 @@ async def test_turning_an_export_on_does_not_refetch_excluded_objects(pim, kind,
     assert item(destination, kind, object_id).meta["files"] == [
         item(destination, kind, object_id).path
     ]
+
+
+@pytest.mark.parametrize("file_lost", [False, True])
+async def test_with_allow_delete_an_object_moved_into_an_excluded_container_goes(
+    pim, kind, destination, file_lost
+):
+    object_id = kind.add_object("old", ["k1"])
+    excluding = profile(destination, kind, "Shared*", allow_delete=True)
+    await backup(excluding)
+    if file_lost:
+        (destination / item(destination, kind, object_id).path).unlink()
+    move(pim, kind, object_id, ["k2"])
+
+    report = await backup(excluding)
+
+    assert stats(report, kind).excluded == 1
+    assert item(destination, kind, object_id).deleted_at is not None
+
+
+async def test_without_allow_delete_an_object_moved_into_an_excluded_container_stays(
+    pim, kind, destination
+):
+    object_id = kind.add_object("old", ["k1"])
+    excluding = profile(destination, kind, "Shared*")
+    await backup(excluding)
+    before = item(destination, kind, object_id)
+    move(pim, kind, object_id, ["k2"])
+
+    await backup(excluding)
+
+    after = item(destination, kind, object_id)
+    assert after.deleted_at is None
+    assert (after.path, after.sha256) == (before.path, before.sha256)
+    assert after.meta == {**before.meta, kind.membership: ["k2"]}
+    assert all((destination / path).exists() for path in after.meta["files"])
