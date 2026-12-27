@@ -1,6 +1,7 @@
 # Copy to ~/.config/jmapvault/config.toml (Linux) or
 # ~/Library/Application Support/jmapvault/config.toml (macOS),
-# or point JMAPVAULT_CONFIG / --config at it.
+# or point JMAPVAULT_CONFIG / --config at it. Then run
+# `jmapvault --profile personal init` once to prepare the destination.
 
 [profiles.personal]
 # Omit to discover the server from the domain of `user`.

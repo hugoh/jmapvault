@@ -128,7 +128,9 @@ the token is retried like any other.
 
 The backup directory carries a small `.jmapvault/meta.toml` (server URL, user,
 account ids, format version, created-at) so a moved backup can be identified
-and an accidental cross-profile write is refused.
+and an accidental cross-profile write is refused. Only `init` creates it:
+`backup` refuses a destination without one, since that is most likely a disk
+that is not mounted.
 
 ## Accounts
 

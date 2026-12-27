@@ -766,7 +766,7 @@ def test_unwritable_destination_exits_2_without_traceback(configured, server, mo
     def refuse(*args, **kwargs):
         raise PermissionError(13, "Permission denied", "/backup")
 
-    monkeypatch.setattr("jmapvault.cli.ensure_meta", refuse)
+    monkeypatch.setattr("jmapvault.cli.check_meta", refuse)
 
     result = invoke(configured, "backup", "--progress", "none")
 
@@ -929,3 +929,19 @@ def test_status_during_a_run_sees_uncheckpointed_writes(config_path, destination
 
     assert result.exit_code == ExitCode.OK, result.output
     assert "state-xyz" in result.output
+
+
+def test_backup_refuses_a_destination_that_is_not_there_until_init(configured, destination, server):
+    shutil.rmtree(destination)
+    destination.mkdir()  # an empty mount point
+    config = configured.read_text()
+
+    result = invoke(configured, "backup", "--progress", "none")
+
+    assert result.exit_code == ExitCode.FATAL
+    assert "mounted" in " ".join(result.output.split())
+    assert list(destination.iterdir()) == []
+
+    assert invoke(configured, "--profile", "p", "init").exit_code == ExitCode.OK
+    assert configured.read_text() == config
+    assert invoke(configured, "backup", "--progress", "none").exit_code == ExitCode.OK

@@ -43,7 +43,7 @@ from jmapvault.export import (
 )
 from jmapvault.export.view import render_export_result
 from jmapvault.logging_setup import LogFormat, configure_logging
-from jmapvault.meta import ensure_meta
+from jmapvault.meta import check_meta, ensure_meta
 from jmapvault.oauth import login_oauth
 from jmapvault.progress import ProgressMode, choose_reporter
 from jmapvault.runreport import RunReport, run_report_path
@@ -244,7 +244,7 @@ def _backup_profile(
 
     try:
         if not dry_run:
-            ensure_meta(profile.destination, server=profile.server, user=profile.user)
+            check_meta(profile.destination, server=profile.server, user=profile.user)
         with reporter:
             report = _connect_and_run(profile, run, use_env=use_env)
     except (OSError, sqlite3.Error) as error:

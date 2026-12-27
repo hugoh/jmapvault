@@ -9,6 +9,7 @@ import tomli_w
 from typer.testing import CliRunner
 
 from jmapvault.cli import app
+from jmapvault.meta import ensure_meta
 from tests.integration.seed import JmapUser, Seeded, StalwartAdmin, seed_account
 
 URL_ENV = "JMAPVAULT_IT_URL"
@@ -78,6 +79,7 @@ def config_path(workdir: Path, account: Account, destination: Path) -> Path:
         "concurrency": 4,
     }
     path.write_text(tomli_w.dumps({"profiles": {"it": profile}}))
+    ensure_meta(destination, server=account.url, user=account.username)
     return path
 
 
