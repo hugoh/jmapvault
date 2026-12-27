@@ -71,4 +71,5 @@ extra is not installed. `export` uses the same codes (see [Exporting](exporting.
   terminal and log lines otherwise. `log` writes a line per data type every 30
   seconds or 10%, and at the end.
 
-Each real run writes a record to `.jmapvault/runs/` and prints a summary.
+Each real run writes a record to `.jmapvault/runs/` and prints a summary. The
+last 1000 records are kept.

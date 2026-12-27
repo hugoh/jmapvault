@@ -594,7 +594,7 @@ Exit codes: `0` success, `1` completed with item errors, `2` fatal
 - A lock file in `.jmapvault/` prevents overlapping scheduled runs.
 - End of run: summary table (per type: new, updated, deleted, errors,
   pending, bytes, duration), errors listed, run record written to `runs` and
-  `runs/*.json`.
+  `runs/*.json`; both keep the last 1000 runs (`runreport.KEPT_RUNS`).
 
 ## Progress
 

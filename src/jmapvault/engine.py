@@ -15,7 +15,14 @@ from jmapvault.config import ProfileConfig
 from jmapvault.errors import AuthenticationFailed, authentication_failure
 from jmapvault.exit_codes import ExitCode
 from jmapvault.lock import run_lock
-from jmapvault.runreport import ErrorEntry, RunReport, TypeStats, write_run_report
+from jmapvault.runreport import (
+    KEPT_RUNS,
+    ErrorEntry,
+    RunReport,
+    TypeStats,
+    prune_run_reports,
+    write_run_report,
+)
 from jmapvault.state import IN_MEMORY, StateDB, state_db_path, utc_now
 from jmapvault.store import Store, remove_stale_temp_files, require_zstandard
 
@@ -178,6 +185,8 @@ async def run_backup(
             errors=report.errors_payload(),
         )
         write_run_report(destination, report)
+        state.prune_runs(KEPT_RUNS)
+        prune_run_reports(destination, KEPT_RUNS)
     return report
 
 
