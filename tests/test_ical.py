@@ -1,5 +1,6 @@
 from datetime import timedelta
 
+import pytest
 from icalendar import Calendar
 
 from jmapvault.ical import jscalendar_to_ics
@@ -281,3 +282,21 @@ def test_all_day_event_with_mixed_duration_rounds_up():
     )
 
     assert "DTEND;VALUE=DATE:20260303" in lines(ics)
+
+
+@pytest.mark.parametrize(
+    ("declared", "organizer", "other"),
+    [(None, "a", "b"), ("mailto:b@example.com", "b", "a")],
+)
+def test_several_owners_give_one_organizer_and_attendees(declared, organizer, other):
+    ics = convert(
+        organizerCalendarAddress=declared,
+        participants={
+            name: {"calendarAddress": f"mailto:{name}@example.com", "roles": {"owner": True}}
+            for name in ("a", "b")
+        },
+    )
+
+    event = events_of(ics)[0]
+    assert str(event["ORGANIZER"]) == f"mailto:{organizer}@example.com"
+    assert str(event["ATTENDEE"]) == f"mailto:{other}@example.com"
