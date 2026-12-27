@@ -247,3 +247,21 @@ async def test_masked_email_failure_does_not_cost_the_other_settings(pim, destin
     assert {"identities", "vacation", "quota"} == {
         path.stem for path in (destination / "^a1/settings").glob("*.json")
     }
+
+
+async def test_an_unencodable_masked_email_does_not_cost_the_other_settings(
+    pim, destination, monkeypatch
+):
+    seed(pim)
+    seed_masked_emails(pim)
+
+    async def surrogate(*args, **kwargs):
+        return [{"id": "m1", "description": "\ud800"}]
+
+    monkeypatch.setattr("jmapvault.syncers.settings.raw_call", surrogate)
+
+    report = await backup(profile_for(destination))
+
+    assert report.exit_code == 1
+    assert [e.message.split(":")[0] for e in report.errors] == ["MaskedEmail/get"]
+    assert report.stats["A1/settings"].new == 3
