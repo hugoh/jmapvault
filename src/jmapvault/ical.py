@@ -170,10 +170,14 @@ def _add_recurrence(vevent: Event, event: Mapping[str, Any]) -> None:
     all_day = _all_day(event)
     rules = [event["recurrenceRule"]] if event.get("recurrenceRule") else []
     rules.extend(event.get("recurrenceRules") or [])
-    for rule in rules:
-        recur = _recur(rule, zone, all_day=all_day)
-        if recur is not None:
-            vevent.add("rrule", recur)
+    # EXRULE is deprecated by RFC 5545, but it is the only equivalent short of
+    # expanding the rule into EXDATEs.
+    exclusions = event.get("excludedRecurrenceRules") or []
+    for name, group in (("rrule", rules), ("exrule", exclusions)):
+        for rule in group:
+            recur = _recur(rule, zone, all_day=all_day)
+            if recur is not None:
+                vevent.add(name, recur)
     excluded, included = [], []
     for key, patch in sorted((event.get("recurrenceOverrides") or {}).items()):
         moment = _local(key, zone, all_day=all_day)

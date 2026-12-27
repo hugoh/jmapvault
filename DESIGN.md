@@ -244,7 +244,7 @@ all-day events), title, description, locations (joined names), status,
 `freeBusyStatus` (TRANSP), privacy (CLASS), priority, sequence, keywords
 (CATEGORIES), recurrence rules (frequency, interval, count, until, byDay,
 byMonthDay, byMonth, and the other numeric `by*` fields; `until` is converted
-to UTC), excluded overrides (EXDATE), other overrides (an RDATE, since they may
+to UTC), excluded rules (EXRULE), excluded overrides (EXDATE), other overrides (an RDATE, since they may
 add an occurrence, and an extra VEVENT with RECURRENCE-ID, patch paths
 applied), participants (one ORGANIZER, from the owner, preferably the one
 `organizerCalendarAddress` names, or from that property; other owners are

@@ -300,3 +300,14 @@ def test_several_owners_give_one_organizer_and_attendees(declared, organizer, ot
     event = events_of(ics)[0]
     assert str(event["ORGANIZER"]) == f"mailto:{organizer}@example.com"
     assert str(event["ATTENDEE"]) == f"mailto:{other}@example.com"
+
+
+def test_excluded_recurrence_rules_become_exrule():
+    ics = convert(
+        timeZone="Etc/UTC",
+        recurrenceRules=[{"frequency": "daily"}],
+        excludedRecurrenceRules=[{"frequency": "weekly", "byDay": [{"day": "su"}]}],
+    )
+
+    assert "RRULE:FREQ=DAILY" in lines(ics)
+    assert "EXRULE:FREQ=WEEKLY;BYDAY=SU" in lines(ics)
