@@ -58,8 +58,7 @@ back up in `accounts`.
 
 `verify` exits 1 when it finds missing or corrupt files (a file gone from
 `.trash/` is only a warning), and 2 when there is
-no state database, or when `--deep` meets compressed messages and the `zstd`
-extra is not installed. `export` uses the same codes (see [Exporting](exporting.md)).
+no state database. `export` uses the same codes (see [Exporting](exporting.md)).
 
 ## Logging and progress
 

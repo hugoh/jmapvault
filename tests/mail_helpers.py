@@ -1,4 +1,5 @@
 import hashlib
+from compression import zstd
 from pathlib import Path
 
 import httpx
@@ -7,7 +8,7 @@ from jmapvault.config import ProfileConfig
 from jmapvault.engine import run_backup
 from jmapvault.progress import QuietReporter
 from jmapvault.session import connect
-from jmapvault.store import Store, encode_component, require_zstandard
+from jmapvault.store import Store, encode_component
 from tests.fake_jmap import BASE
 
 RAW_1 = b"From: bob@example.com\r\nSubject: one\r\n\r\nfirst\r\n"
@@ -75,7 +76,7 @@ def put_bytes(
     store: Store, account: str, data: bytes, *, compress: bool = False
 ) -> tuple[str, str]:
     digest = hashlib.sha256(data).hexdigest()
-    payload = require_zstandard().ZstdCompressor().compress(data) if compress else data
+    payload = zstd.compress(data) if compress else data
     temp = store.temp_dir(account, "mail") / ".put.tmp"
     temp.write_bytes(payload)
     return digest, store.put_blob_file(account, temp, digest, compressed=compress)

@@ -45,7 +45,7 @@ not mounted does not start a new full backup in its place.
 
 | Key | Type | Default | Description |
 |---|---|---|---|
-| `compress` | `none`, `zstd` | `none` | Compress stored messages (needs the `zstd` extra) |
+| `compress` | `none`, `zstd` | `none` | Compress stored messages |
 | `exports` | list | `[]` | Rejected when non-empty: Maildir/mbox export is the on-demand `export mail` command, not a per-run export |
 | `exclude_mailboxes` | list of path patterns | `[]` | Mailboxes (and their subfolders) not to back up; see [Exclusions](exclusions.md) |
 | `exclude_roles` | list of mailbox roles | `[]` | Mailboxes with these roles (and their subfolders) not to back up |

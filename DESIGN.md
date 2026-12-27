@@ -89,7 +89,7 @@ split automatically.
 | Secrets | `keyring`, `password_command`, env var | |
 | iCalendar export | `icalendar` | |
 | vCard export | in-house JSContact → vCard 4 mapping (RFC 9555) | Narrow scope; add a library if one emerges. |
-| Compression | `zstandard` (optional) | |
+| Compression | stdlib `compression.zstd` | |
 | Dev | `uv`, `ruff`, `pytest`, `pytest-asyncio`/anyio plugin, `respx`, Stalwart in Docker | |
 
 `jmaplib` is wrapped behind a thin `session` module so a version bump or a

@@ -44,11 +44,6 @@ Releases = "https://github.com/hugoh/jmapvault/releases"
 jmapvault = "jmapvault.cli:app"
 jvault = "jmapvault.cli:app"
 
-[project.optional-dependencies]
-zstd = [
-  "zstandard>=0.26.0",
-]
-
 [dependency-groups]
 dev = [
   "pytest",
@@ -56,7 +51,6 @@ dev = [
   "respx",
   "ruff",
   "ty",
-  "zstandard>=0.26.0",
 ]
 docs = [
   "zensical>=0.1.6",

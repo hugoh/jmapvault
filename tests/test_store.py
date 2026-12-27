@@ -85,12 +85,6 @@ def test_replace_file_overwrites_atomically(tmp_path: Path):
     assert [p.name for p in target.parent.iterdir()] == ["s.sieve"]
 
 
-def test_require_zstandard_missing(monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(store, "_zstandard", lambda: None)
-    with pytest.raises(store.CompressionUnavailableError, match="zstd"):
-        store.require_zstandard()
-
-
 def test_atomic_write_leaves_no_partial_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     target = tmp_path / "d" / "file.bin"
     atomic_write_bytes(target, b"old")

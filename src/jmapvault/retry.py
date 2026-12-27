@@ -2,6 +2,7 @@ import hashlib
 import os
 import random
 import tempfile
+from compression.zstd import ZstdCompressor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from jmap.core.retry import RetryPolicy, parse_retry_after
 
 from jmapvault.config import RetriesConfig
 from jmapvault.errors import JmapvaultError
-from jmapvault.store import TEMP_SUFFIX, require_zstandard
+from jmapvault.store import TEMP_SUFFIX
 
 RATE_LIMITED = 429
 UNAUTHORIZED = 401
@@ -109,8 +110,6 @@ async def download_blob_to(
     sha256 is of the uncompressed bytes. Every retry starts over with a new
     temp file; failed attempts leave nothing behind.
     """
-    if compress:
-        require_zstandard()
     url = download_url(client.session, account_id, blob_id, name=name, content_type=content_type)
     async for attempt in _blob_attempts(retries):
         with attempt:
@@ -162,14 +161,7 @@ async def _copy_response(
 ) -> tuple[str, int]:
     digest = hashlib.sha256()
     size = 0
-    sink = handle
-    compressor = (
-        require_zstandard().ZstdCompressor().stream_writer(handle, closefd=False)
-        if compress
-        else None
-    )
-    if compressor is not None:
-        sink = compressor
+    compressor = ZstdCompressor() if compress else None
     started = anyio.current_time()
     with anyio.CancelScope(deadline=started + STALL_GRACE_SECONDS) as watchdog:
         async with http.stream("GET", url) as response:
@@ -183,12 +175,12 @@ async def _copy_response(
                 if size > max_bytes:
                     raise BlobTooLargeError(f"blob exceeds the {max_bytes} byte cap")
                 digest.update(chunk)
-                sink.write(chunk)
+                handle.write(chunk if compressor is None else compressor.compress(chunk))
                 watchdog.deadline = started + STALL_GRACE_SECONDS + size / MIN_BYTES_PER_SECOND
     if watchdog.cancelled_caught:
         raise TransportError("download stalled")
     if compressor is not None:
-        compressor.close()
+        handle.write(compressor.flush())
     return digest.hexdigest(), size
 
 
