@@ -1,3 +1,4 @@
+import errno
 from dataclasses import dataclass
 from functools import partial
 from typing import Any, ClassVar
@@ -30,6 +31,8 @@ EMAIL_STATE = "Email"
 MAILBOX_STATE = "Mailbox"
 INDEX_STALE = "_mail_index_stale"
 COMMIT_EVERY = 100
+# Writes that fail this way fail for every later email too.
+STORAGE_ERRORS = frozenset({errno.ENOSPC, errno.EDQUOT, errno.EROFS})
 EMAIL_PROPERTIES = [
     "id",
     "blobId",
@@ -324,6 +327,8 @@ class MailSyncer(PlannedSyncer):
                     raise
         except Exception as error:
             reraise_if_authentication_failure(error)
+            if isinstance(error, OSError) and error.errno in STORAGE_ERRORS:
+                raise
             outcome.fail_item(ctx, email.id, describe_error(error))
             ctx.reporter.advance(self.data_type)
             return

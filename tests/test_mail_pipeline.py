@@ -1,9 +1,12 @@
+import errno
+
 import anyio
 import httpx
 import pytest
 import respx
 
 from jmapvault.errors import AuthenticationFailed
+from jmapvault.state import StateDB, state_db_path
 from jmapvault.store import Store
 from jmapvault.syncers.mail import _main_failure
 from tests.fake_jmap import DOWNLOAD_RE
@@ -82,6 +85,32 @@ async def test_a_full_disk_is_reported_as_such(server, destination, monkeypatch)
     assert [error.message for error in report.errors] == [
         "OSError: [Errno 28] No space left on device"
     ]
+
+
+async def test_a_full_disk_stops_the_mail_sync_and_the_next_run_catches_up(
+    server, destination, monkeypatch
+):
+    for n in range(30):
+        server.add_email("A1", b"message %d\r\n" % n)
+    attempts = []
+
+    async def full(*args, **kwargs):
+        attempts.append(1)
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    profile = make_profile(destination, concurrency=2)
+    with monkeypatch.context() as patched:
+        patched.setattr("jmapvault.syncers.mail.download_blob_to", full)
+        report = await backup(profile)
+
+    assert len(report.errors) == 1
+    assert "No space left" in report.errors[0].message
+    assert len(attempts) <= 2
+    with StateDB(state_db_path(destination)) as db:
+        assert db.pending_items() == []
+        assert db.get_sync_state("A1", "Email") is None
+
+    assert (await backup(profile)).stats["A1/mail"].new == 30
 
 
 def test_a_refused_credential_outranks_other_failures():

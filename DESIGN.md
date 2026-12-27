@@ -574,6 +574,8 @@ Exit codes: `0` success, `1` completed with item errors, `2` fatal
   the server returns neither in `list` nor in `notFound` also go to `pending`.
 - Per-type failures (`/changes` or `/query` method error) stop that type,
   not the run, and leave its state unchanged.
+- A full, over-quota or read-only disk during a mail download is a per-type
+  failure, not a per-item one: every later email would fail the same way.
 - Authentication failures are fatal. A 401 on an API call or blob download
   (jmaplib `AuthenticationError`) or a refused OAuth refresh
   (`CredentialError`) becomes `AuthenticationFailed`, which every per-item
