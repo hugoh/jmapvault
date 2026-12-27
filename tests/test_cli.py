@@ -14,7 +14,7 @@ from jmapvault.cli import app
 from jmapvault.config import load_config, save_config
 from jmapvault.exit_codes import ExitCode
 from jmapvault.lock import run_lock
-from jmapvault.state import StateDB, state_db_path
+from jmapvault.state import MIGRATIONS, StateDB, state_db_path
 from tests.fake_jmap import FakeJMAPServer
 
 runner = CliRunner()
@@ -902,3 +902,30 @@ def test_storing_a_secret_warns_when_password_command_wins(
 
     assert result.exit_code == ExitCode.OK, result.output
     assert ("password_command takes precedence" in result.stderr) is shadowed
+
+
+def test_status_does_not_change_the_state_database(config_path, destination):
+    invoke(config_path, *init_args(destination))
+    path = state_db_path(destination)
+    connection = sqlite3.connect(path)
+    MIGRATIONS[0](connection)
+    connection.execute("PRAGMA user_version = 1")
+    connection.commit()
+    connection.close()
+    before = path.read_bytes()
+
+    result = invoke(config_path, "status")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert path.read_bytes() == before
+
+
+def test_status_during_a_run_sees_uncheckpointed_writes(config_path, destination):
+    invoke(config_path, *init_args(destination))
+    with StateDB(state_db_path(destination)) as db:
+        db.set_sync_state("acct1", "Email", "state-xyz")
+
+        result = invoke(config_path, "status")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert "state-xyz" in result.output

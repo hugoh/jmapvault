@@ -291,7 +291,7 @@ def status(ctx: typer.Context) -> None:
         console.print("No runs recorded yet.")
         return
     try:
-        with StateDB(db_path) as db:
+        with StateDB(db_path, read_only=True) as db:
             render_status(db, console)
     except (OSError, sqlite3.Error) as error:
         raise _fail_unexpected(error) from error
