@@ -13,7 +13,9 @@ profile has no `server`), so the same login on two servers keeps two
 secrets. Secrets stored under the bare `user` by earlier versions are still
 read. To store or replace it later, run
 `jmapvault --profile personal auth set` (prompts, hidden) or pipe it in with
-`--stdin`. `jmapvault --profile personal auth test` checks the credentials.
+`--stdin`. Both warn when the profile has a `password_command`, since it wins
+over the keyring: remove it to use the stored secret.
+`jmapvault --profile personal auth test` checks the credentials.
 
 ## OAuth2
 

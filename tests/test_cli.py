@@ -888,3 +888,17 @@ def test_containers_refuses_a_type_the_profile_does_not_back_up(
 
     assert result.exit_code == ExitCode.FATAL
     assert "calendars not in the profile's types" in result.output
+
+
+@pytest.mark.parametrize("command", [["auth", "set"], ["init", "--store-in-keyring"]])
+@pytest.mark.parametrize("shadowed", [True, False])
+def test_storing_a_secret_warns_when_password_command_wins(
+    config_path, destination, command, shadowed
+):
+    extra = ["--password-command", "echo x"] if shadowed else []
+    invoke(config_path, "--profile", "p", *init_args(destination, *extra))
+
+    result = invoke(config_path, "--profile", "p", *command, input="pw\npw\n")
+
+    assert result.exit_code == ExitCode.OK, result.output
+    assert ("password_command takes precedence" in result.stderr) is shadowed
