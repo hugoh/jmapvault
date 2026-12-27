@@ -42,11 +42,11 @@ cli (Typer)
 Each syncer implements the same interface:
 
 ```python
-class Syncer(Protocol):
+class Syncer[P: Plan = Any](Protocol):
     data_type: str                      # "mail", "contacts", ...
     capabilities: tuple[str, ...]       # JMAP capability URIs; any one suffices
-    async def plan(self, ctx) -> Plan   # read-only: compute changes
-    async def apply(self, ctx, plan) -> None
+    async def plan(self, ctx) -> P      # read-only: compute changes
+    async def apply(self, ctx, plan: P) -> None
 ```
 
 `--dry-run` runs `plan()` only and prints it. `plan()` only calls JMAP

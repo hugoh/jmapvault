@@ -83,8 +83,7 @@ class SettingsSyncer:
         path = ctx.store.absolute(ctx.store.settings_path(ctx.account_id, name))
         return not path.exists() or path.read_bytes() != data
 
-    async def apply(self, ctx: SyncContext, plan: Plan) -> None:
-        assert isinstance(plan, SettingsPlan)
+    async def apply(self, ctx: SyncContext, plan: SettingsPlan) -> None:
         for name in plan.changed:
             path = ctx.store.absolute(ctx.store.settings_path(ctx.account_id, name))
             existed = path.exists()

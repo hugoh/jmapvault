@@ -58,8 +58,7 @@ class SieveSyncer:
             or not ctx.store.absolute(item.path).exists()
         )
 
-    async def apply(self, ctx: SyncContext, plan: Plan) -> None:
-        assert isinstance(plan, SievePlan)
+    async def apply(self, ctx: SyncContext, plan: SievePlan) -> None:
         ctx.reporter.start(self.data_type, len(plan.download_ids))
         try:
             for script in plan.scripts:
