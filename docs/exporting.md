@@ -4,7 +4,9 @@
 offline: it reads `state.db` read-only and the stored files, never contacts
 the server and needs no credentials (the profile only names the backup
 directory). The output directory must be empty or absent, unless `--force`.
-It cannot be inside the backup. With several accounts in the backup, pass
+`--force` deletes nothing: files of an earlier export stay, and a message whose
+flags changed since then ends up twice in a Maildir. The output directory
+cannot be inside the backup. With several accounts in the backup, pass
 `--account ID`.
 
 ```sh

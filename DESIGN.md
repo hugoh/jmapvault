@@ -108,8 +108,8 @@ Credential resolution order: `JMAPVAULT_PASSWORD` / `JMAPVAULT_TOKEN` env var �
 the environment. Secrets are never written to the backup
 directory or logs. Keyring entries are named `<user>@<server host>`
 (`credentials.keyring_username`), or `<user>` without a `server`, so one
-login on two servers keeps two secrets; an entry under the bare `user`, as
-earlier versions wrote, is still read, and `auth logout` deletes both.
+login on two servers keeps two secrets. No other name is tried: an entry under
+the bare `user` belongs to a profile without a `server`, maybe on another host.
 
 OAuth2: `auth login` discovers the authorization server (RFC 9728 protected
 resource metadata, then RFC 8414) unless `oauth.issuer` is set, registers a
@@ -358,9 +358,13 @@ Per account, per data type:
      written beyond the stored state (by a full listing, which stores the
      state read *before* listing, or by an earlier run that advanced past
      it); it takes the `updated` path so later edits are not lost.
-   - `updated` → for email, `Email/get` of `mailboxIds` and `keywords` only
-     and update `meta` (content is immutable); for other types, refetch,
-     rewrite the JSON and exports, writing only files whose content changed.
+   - `updated` → for email, `Email/get` of `mailboxIds` and `keywords` (content
+     is immutable) and update `meta`. `size` and `receivedAt` are fetched too:
+     they never change, so a difference means a rebuilt server reuses the id for
+     another email. Mail then stops with an error before anything is written or
+     downloaded; the rebuilt server needs a new backup directory. For other
+     types, refetch, rewrite the JSON and exports, writing only files whose
+     content changed.
    - `destroyed` → tombstone (`deleted_at`).
    - Enabled exports (vCard, iCalendar) are back-filled: live objects whose
      `meta["files"]` has no export are refetched and rewritten, so turning an
@@ -420,8 +424,8 @@ When rules are configured, or were in force on the last run, `plan()` fetches
 - compares the excluded container ids with those stored by the last run (the
   `_<type>_exclusions` row of `sync_state`, a sorted JSON list; rows whose
   data type starts with `_` are bookkeeping and hidden from `status`). If a
-  container excluded then is not now, `/changes` would never mention its
-  objects, so the run does a full listing instead. After an unsettled listing
+  container excluded then still exists and is not now, `/changes` would never
+  mention its objects, so the run does a full listing instead. After an unsettled listing
   the stored ids are not updated, so the next run lists again.
 
 Objects moved into or out of an excluded container arrive as `updated`
@@ -678,8 +682,9 @@ Exit codes: `0` success, `1` completed with item errors, `2` fatal
   each `state.db` commit, `Store.sync_files` fsyncs the batch's files and each
   touched directory once (in a thread), so no item is recorded before its file
   is durable. Memory per download is a few chunks, whatever the
-  message size. A stream over 2 GiB is aborted as a per-item error, never
-  retried. Temp files left by a crash are reported by `verify` as stale
+  message size. An email whose length is not the `size` the server gave is a
+  per-item error: a cut connection must not pass for a whole message. A stream
+  over 2 GiB is aborted as a per-item error, never retried. Temp files left by a crash are reported by `verify` as stale
   temp files until the next run deletes them. Sieve scripts use the same
   path, fsync each file (off the event loop) and replace their file
   atomically.

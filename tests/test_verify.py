@@ -253,15 +253,19 @@ def test_trash_meta_and_container_files_are_ignored(backup):
     backup.write(f"{ACCOUNT}/.trash/contacts/B1/old.json", b"{}")
     backup.write(f"{ACCOUNT}/settings/vacation.json", b"{}")
     backup.write(f"{ACCOUNT}/calendars/calendars.json", b"[]")
+    backup.write(f"{ACCOUNT}/mail/mailboxes.json", b"[]")
+    backup.write(f"{ACCOUNT}/mail/mailboxes-removed.json", b"[]")
+    backup.write(f"{ACCOUNT}/mail/index.jsonl", b"")
     backup.write(".jmapvault/runs/x.json", b"{}")
     backup.write(".jmapvault/meta.toml", b"")
 
     assert backup.verify().problems == []
 
 
-def test_stale_temp_files_are_warnings(backup):
+@pytest.mark.parametrize("name", ["contacts/B1/.c1.json.abc123.tmp", "mail/.dl-abc123.tmp"])
+def test_stale_temp_files_are_warnings(backup, name):
     backup.add_contact("c1", b"{}")
-    stale = f"{ACCOUNT}/contacts/B1/.c1.json.abc123.tmp"
+    stale = f"{ACCOUNT}/{name}"
     backup.write(stale, b"partial")
 
     report = backup.verify()

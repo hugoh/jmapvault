@@ -21,7 +21,7 @@ from jmapvault.engine import Reporter, describe_error
 from jmapvault.errors import JmapvaultError, reraise_if_authentication_failure
 from jmapvault.exit_codes import ExitCode
 from jmapvault.meta import meta_path
-from jmapvault.state import Item, StateDB, state_db_path
+from jmapvault.state import Item
 
 MAX_BATCH = 50
 MAX_PAGE_SIZE = 500
@@ -267,14 +267,6 @@ def describe_refusal(error: Mapping[str, Any] | None) -> str:
     if error.get("properties"):
         parts.append(f"({', '.join(map(str, error['properties']))})")
     return " ".join(parts)
-
-
-def read_backup(destination: Path) -> list[Item]:
-    db_path = state_db_path(destination)
-    if not db_path.exists():
-        raise RestoreError(f"no state.db at {db_path}; nothing to restore")
-    with StateDB(db_path, read_only=True) as db:
-        return db.all_items()
 
 
 def select_items(items: Iterable[Item], options: RestoreOptions) -> list[Item]:

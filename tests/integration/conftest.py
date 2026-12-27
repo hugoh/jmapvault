@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
-import tomli_w
+import tomlkit
 from typer.testing import CliRunner
 
 from jmapvault.cli import app
@@ -78,7 +78,7 @@ def config_path(workdir: Path, account: Account, destination: Path) -> Path:
         "destination": str(destination),
         "concurrency": 4,
     }
-    path.write_text(tomli_w.dumps({"profiles": {"it": profile}}))
+    path.write_text(tomlkit.dumps({"profiles": {"it": profile}}))
     ensure_meta(destination, server=account.url, user=account.username)
     return path
 

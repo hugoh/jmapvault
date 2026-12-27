@@ -1,5 +1,6 @@
 import errno
 from dataclasses import dataclass
+from datetime import datetime
 from functools import partial
 from typing import Any, ClassVar
 
@@ -11,7 +12,7 @@ from jmap.models.mail.objects import Email
 from jmap.models.responses import GetResponse
 
 from jmapvault.engine import SyncContext, describe_error
-from jmapvault.errors import main_failure, reraise_if_authentication_failure
+from jmapvault.errors import JmapvaultError, main_failure, reraise_if_authentication_failure
 from jmapvault.retry import download_blob_to
 from jmapvault.state import Item
 from jmapvault.store import atomic_write_jsonl
@@ -45,7 +46,7 @@ EMAIL_PROPERTIES = [
     "subject",
     "from",
 ]
-MUTABLE_PROPERTIES = ["mailboxIds", "keywords"]
+REFRESH_PROPERTIES = ["mailboxIds", "keywords", "size", "receivedAt"]
 RECEIVED_AT_ASCENDING = [{"property": "receivedAt", "isAscending": True}]
 MAIL_KIND = ContainerKind(
     data_type="mail",
@@ -70,6 +71,10 @@ class _Downloaded:
     sha256: str
     path: str
     size: int
+
+
+class ReusedIdError(JmapvaultError):
+    """A stored id names another email: the server was rebuilt and hands out ids afresh."""
 
 
 class MailSyncer(PlannedSyncer[MailPlan]):
@@ -108,10 +113,6 @@ class MailSyncer(PlannedSyncer[MailPlan]):
 
     async def apply(self, ctx: SyncContext, plan: MailPlan) -> None:
         mailbox_state = plan.container_state
-        if plan.containers_changed:
-            mailbox_state = await self._write_mailboxes(
-                ctx, plan.exclusions.fetched if plan.exclusions else None
-            )
         exclusions = plan.exclusions
         missing_bytes = plan.missing_bytes
         if not plan.screened:
@@ -124,9 +125,14 @@ class MailSyncer(PlannedSyncer[MailPlan]):
         outcome = ItemOutcome()
         try:
             page_size = self._page_size_for(ctx)
-            await self._sync_missing(ctx, plan.missing_ids, outcome, exclusions)
+            # First, since a reused id must stop the sync before it writes anything.
             for start in range(0, len(plan.refresh_ids), page_size):
                 await self._refresh_batch(ctx, plan.refresh_ids[start : start + page_size], outcome)
+            if plan.containers_changed:
+                mailbox_state = await self._write_mailboxes(
+                    ctx, exclusions.fetched if exclusions else None
+                )
+            await self._sync_missing(ctx, plan.missing_ids, outcome, exclusions)
         finally:
             ctx.reporter.finish(self.data_type)
         with ctx.state.transaction():
@@ -172,7 +178,7 @@ class MailSyncer(PlannedSyncer[MailPlan]):
     async def _refresh_batch(
         self, ctx: SyncContext, email_ids: list[str], outcome: ItemOutcome
     ) -> None:
-        fetched = await fetch_objects(ctx, EMAIL_STATE, email_ids, outcome, MUTABLE_PROPERTIES)
+        fetched = await fetch_objects(ctx, EMAIL_STATE, email_ids, outcome, REFRESH_PROPERTIES)
         with ctx.state.transaction():
             for email in fetched.items:
                 assert email.id is not None
@@ -185,6 +191,12 @@ class MailSyncer(PlannedSyncer[MailPlan]):
         existing = ctx.state.get_item(ctx.account_id, EMAIL_STATE, email.id)
         if existing is None or existing.deleted_at is not None:
             return False
+        if _is_another_email(existing, email):
+            raise ReusedIdError(
+                f"email id {email.id} now names another message: the server was probably "
+                "rebuilt. The backup is left as it is; run `jmapvault init` with a new backup "
+                "directory for the rebuilt server"
+            )
         meta = {
             **existing.meta,
             "mailboxIds": email.mailbox_ids or {},
@@ -319,6 +331,9 @@ class MailSyncer(PlannedSyncer[MailPlan]):
                     sync=False,
                 )
                 size = blob.size
+                if email.size is not None and size != email.size:
+                    blob.discard()
+                    raise ValueError(f"downloaded {size} bytes, expected {email.size}")
                 try:
                     path = await to_thread.run_sync(
                         partial(
@@ -364,6 +379,16 @@ class MailSyncer(PlannedSyncer[MailPlan]):
         )
         path = ctx.store.mail_index_path(ctx.account_id)
         atomic_write_jsonl(ctx.store.absolute(path), rows)
+
+
+def _is_another_email(item: Item, email: Email) -> bool:
+    """Whether the size or date differs; neither ever changes for one email (RFC 8621)."""
+    size, received_at = item.meta.get("size"), item.meta.get("receivedAt")
+    if size is not None and email.size is not None and size != email.size:
+        return True
+    if not received_at or not email.received_at:
+        return False
+    return datetime.fromisoformat(received_at) != datetime.fromisoformat(email.received_at)
 
 
 def _email_meta(email: Email, downloaded_size: int) -> dict[str, Any]:

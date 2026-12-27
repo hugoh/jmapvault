@@ -48,9 +48,13 @@ class ExportResult:
 def read_items(destination: Path) -> list[Item]:
     db_path = state_db_path(destination)
     if not db_path.exists():
-        raise ExportError(f"no state.db at {db_path}; nothing to export")
+        raise ExportError(f"no state.db at {db_path}; no backup to read")
     with StateDB(db_path, read_only=True) as db:
         return db.all_items()
+
+
+def mailbox_ids(item: Item) -> list[str]:
+    return sorted(key for key, member in (item.meta.get("mailboxIds") or {}).items() if member)
 
 
 def choose_account(items: list[Item], data_type: str, requested: str | None) -> str | None:

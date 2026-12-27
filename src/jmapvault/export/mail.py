@@ -14,6 +14,7 @@ from jmapvault.export.common import (
     ExportResult,
     choose_account,
     escape_name,
+    mailbox_ids,
     parse_timestamp,
     prepare_output,
     read_items,
@@ -78,7 +79,7 @@ def export_mail(
         and item.data_type == EMAIL_STATE
         and (include_deleted or item.deleted_at is None)
     ]
-    referenced = {mailbox_id for item in emails for mailbox_id in _mailbox_ids(item)}
+    referenced = {mailbox_id for item in emails for mailbox_id in mailbox_ids(item)}
     tree = ContainerTree(destination, account_id, "mail", "mailboxes", referenced)
     selectors = list(mailboxes)
     chosen = tree.select(selectors) if selectors else tree.containers
@@ -86,7 +87,7 @@ def export_mail(
     by_mailbox: dict[str, list[_Message]] = defaultdict(list)
     for item in emails:
         message = _Message(item, parse_timestamp(item.meta.get("receivedAt"), item.first_seen))
-        for mailbox_id in _mailbox_ids(item):
+        for mailbox_id in mailbox_ids(item):
             by_mailbox[mailbox_id].append(message)
 
     exporter = _Exporter(destination, output, fmt, tree)
@@ -95,10 +96,6 @@ def export_mail(
             container, sorted(by_mailbox[container.id], key=lambda m: (m.received, m.item.item_id))
         )
     return exporter.result
-
-
-def _mailbox_ids(item: Item) -> list[str]:
-    return sorted(key for key, member in (item.meta.get("mailboxIds") or {}).items() if member)
 
 
 class _Exporter:
@@ -230,7 +227,8 @@ def _staging_name() -> str:
 
 
 def _write_synced(path: Path, data: bytes, received: datetime) -> None:
-    with path.open("wb") as handle:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as handle:
         handle.write(data)
         handle.flush()
         os.fsync(handle.fileno())

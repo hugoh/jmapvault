@@ -62,8 +62,11 @@ async def plan_exclusions(ctx: SyncContext, kind: ContainerKind) -> Exclusions |
     container_filter = ContainerFilter(
         patterns, roles, container_entries(fetched.items), hierarchical=kind.hierarchical
     )
+    existing = {container.id for container in fetched.items}
     exclusions = Exclusions(
-        container_filter, fetched, reincluded=bool(previous - container_filter.excluded_ids)
+        container_filter,
+        fetched,
+        reincluded=bool((previous & existing) - container_filter.excluded_ids),
     )
     if ctx.profile.allow_delete:
         exclusions.to_remove = len(excluded_live_ids(ctx, kind, container_filter))

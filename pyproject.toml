@@ -28,7 +28,6 @@ dependencies = [
   "pydantic",
   "rich",
   "stamina",
-  "tomli-w>=1.2.0",
   "tomlkit>=0.13.0",
   "typer",
 ]

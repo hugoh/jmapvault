@@ -6,7 +6,7 @@ import uuid
 from pathlib import Path
 
 import pytest
-import tomli_w
+import tomlkit
 from typer.testing import CliRunner
 
 from jmapvault.cli import app
@@ -43,7 +43,7 @@ def migrate(monkeypatch, workdir: Path, account: Account, destination: Path, oth
     user, password = other
     config = workdir / "other.toml"
     profile = {"server": account.url, "user": user.username, "destination": str(workdir / "none")}
-    config.write_text(tomli_w.dumps({"profiles": {"other": profile}}))
+    config.write_text(tomlkit.dumps({"profiles": {"other": profile}}))
     monkeypatch.setenv("JMAPVAULT_PASSWORD", password)
 
     def invoke(data_type: str, *args: str):

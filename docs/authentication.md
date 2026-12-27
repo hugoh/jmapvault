@@ -10,8 +10,9 @@ backup directory.
 `init --store-in-keyring` stores the secret in the system keyring (service
 `jmapvault`, username `<user>@<server host>`, or just `<user>` when the
 profile has no `server`), so the same login on two servers keeps two
-secrets. Secrets stored under the bare `user` by earlier versions are still
-read. To store or replace it later, run
+secrets. A secret that an earlier version stored under the bare `user` for a
+profile with a `server` is no longer read: run `auth set` (or `auth login` for
+OAuth2) once. To store or replace it later, run
 `jmapvault --profile personal auth set` (prompts, hidden) or pipe it in with
 `--stdin`. Both warn when the profile has a `password_command`, since it wins
 over the keyring: remove it to use the stored secret.

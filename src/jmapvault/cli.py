@@ -336,7 +336,7 @@ AccountOption = Annotated[
     str | None, typer.Option("--account", help="Account id (needed when several have data).")
 ]
 ForceOption = Annotated[
-    bool, typer.Option("--force", help="Export into a non-empty output directory.")
+    bool, typer.Option("--force", help="Export into a non-empty output directory; old files stay.")
 ]
 
 

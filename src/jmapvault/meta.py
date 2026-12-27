@@ -2,7 +2,7 @@ import tomllib
 from datetime import UTC, datetime
 from pathlib import Path
 
-import tomli_w
+import tomlkit
 
 from jmapvault.errors import ConfigError
 from jmapvault.store import atomic_write_bytes
@@ -25,7 +25,7 @@ def ensure_meta(destination: Path, *, server: str | None, user: str) -> None:
     if server:
         meta["server"] = server
     meta["created_at"] = datetime.now(UTC).isoformat(timespec="seconds")
-    atomic_write_bytes(path, tomli_w.dumps(meta).encode())
+    atomic_write_bytes(path, tomlkit.dumps(meta).encode())
 
 
 def check_meta(destination: Path, *, server: str | None, user: str) -> None:

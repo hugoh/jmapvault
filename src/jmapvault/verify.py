@@ -25,12 +25,13 @@ from jmapvault.store import (
 from jmapvault.syncers.mail import EMAIL_STATE
 from jmapvault.syncers.retire import item_files
 
-CONTAINER_INDEXES = {
+INDEX_FILES = {
+    "mail": {"mailboxes.json", "mailboxes-removed.json", "index.jsonl"},
     "contacts": {"addressbooks.json", "addressbooks-removed.json"},
     "calendars": {"calendars.json", "calendars-removed.json"},
     "sieve": {"scripts.json"},
 }
-DATA_AREAS = ("mail/objects", "contacts", "calendars", "sieve")
+DATA_AREAS = ("mail", "contacts", "calendars", "sieve")
 
 Severity = Literal["error", "warning"]
 
@@ -239,7 +240,7 @@ class _Verifier:
             )
             return
         area = relpath.split("/")[1]
-        if file.parent.name == area and file.name in CONTAINER_INDEXES.get(area, set()):
+        if file.parent.name == area and file.name in INDEX_FILES.get(area, set()):
             return
         if relpath not in referenced:
             self._add(

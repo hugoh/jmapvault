@@ -258,3 +258,13 @@ def test_unknown_account_is_fatal(backup, destination, output):
 def test_export_needs_a_state_db(tmp_path, output):
     with pytest.raises(ExportError, match=r"state\.db"):
         export_mail(tmp_path / "empty", output, ExportFormat.maildir)
+
+
+@pytest.mark.parametrize("fmt", list(ExportFormat))
+def test_exported_messages_are_private(backup, destination, output, fmt):
+    backup.email("e1", RAW, mailboxes=["m-inbox"])
+
+    export_mail(destination, output, fmt)
+
+    messages = [p for p in output.rglob("*") if p.is_file() and p.stat().st_size]
+    assert [p.stat().st_mode & 0o777 for p in messages] == [0o600]

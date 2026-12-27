@@ -361,23 +361,15 @@ def test_token_store_save_keeps_client_and_issuer(fake_keyring):
     assert (record["client_id"], record["issuer"]) == ("cid", ISSUER)
 
 
-def test_a_token_stored_under_the_bare_user_is_still_used(fake_keyring):
+def test_the_token_of_a_profile_without_server_is_left_alone(config_path, fake_keyring):
     store_record(fake_keyring, expires_at=time.time() + 3600, key=USER)
 
-    auth = build_auth(make_profile())
-
-    request = httpx.Request("GET", SERVER)
-    next(auth.auth_flow(request))
-    assert request.headers["Authorization"] == "Bearer access-1"
-
-
-def test_logout_also_deletes_a_token_stored_under_the_bare_user(config_path, fake_keyring):
-    store_record(fake_keyring, expires_at=time.time() + 3600, key=USER)
-
+    with pytest.raises(CredentialError, match="no OAuth token stored"):
+        build_auth(make_profile())
     result = invoke(config_path, "auth", "logout")
 
-    assert result.exit_code == ExitCode.OK, result.output
-    assert fake_keyring.get_password(OAUTH_KEYRING_SERVICE, USER) is None
+    assert "No stored token" in result.output
+    assert fake_keyring.get_password(OAUTH_KEYRING_SERVICE, USER) is not None
 
 
 def temporarily_down():

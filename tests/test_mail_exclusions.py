@@ -198,3 +198,21 @@ async def test_the_download_pager_filters_when_planning_could_not(spam, destinat
 
     assert (report.stats["A1/mail"].new, report.stats["A1/mail"].excluded) == (1, 1)
     assert spam.downloads == ["b2"]
+
+
+async def test_an_excluded_mailbox_deleted_on_the_server_does_not_list_everything(
+    spam, destination
+):
+    spam.add_email("A1", RAW_1)
+    profile = excluding(destination, "Spam")
+    await backup(profile)
+    account = spam.accounts["A1"]
+    account.mailboxes = [m for m in account.mailboxes if not m["id"].startswith("spam")]
+    account.record("Mailbox", "destroyed", "spam-old")
+    account.record("Mailbox", "destroyed", "spam")
+    spam.api_calls.clear()
+
+    report = await backup(profile)
+
+    assert report.exit_code == 0, report.errors
+    assert "Email/query" not in spam.methods_called()
