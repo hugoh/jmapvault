@@ -4,6 +4,7 @@ import json
 import os
 from collections import defaultdict
 from collections.abc import Iterator
+from compression import zstd
 from pathlib import Path
 from typing import Literal
 
@@ -20,8 +21,6 @@ from jmapvault.store import (
     ZSTD_SUFFIX,
     Store,
     decode_component,
-    require_readable,
-    require_zstandard,
 )
 from jmapvault.syncers.mail import EMAIL_STATE
 from jmapvault.syncers.retire import item_files
@@ -32,7 +31,6 @@ CONTAINER_INDEXES = {
     "sieve": {"scripts.json"},
 }
 DATA_AREAS = ("mail/objects", "contacts", "calendars", "sieve")
-READ_CHUNK = 1 << 20
 
 Severity = Literal["error", "warning"]
 
@@ -75,8 +73,6 @@ def verify_backup(destination: Path, *, deep: bool) -> VerifyReport:
         if not report.integrity_ok:
             return report
         items = db.all_items()
-    if deep:
-        require_readable(item.path for item in items)
     _Verifier(destination, report, deep).run(items)
     return report
 
@@ -97,17 +93,9 @@ def _lock_is_held(destination: Path) -> bool:
 
 
 def _content_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    if path.name.endswith(ZSTD_SUFFIX):
-        decompressor = require_zstandard().ZstdDecompressor()
-        with path.open("rb") as handle, decompressor.stream_reader(handle) as src:
-            while chunk := src.read(READ_CHUNK):
-                digest.update(chunk)
-    else:
-        with path.open("rb") as handle:
-            while chunk := handle.read(READ_CHUNK):
-                digest.update(chunk)
-    return digest.hexdigest()
+    opener = zstd.open if path.name.endswith(ZSTD_SUFFIX) else open
+    with opener(path, "rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 class _Verifier:
@@ -204,7 +192,7 @@ class _Verifier:
             listed = {row["id"]: row.get("sha256") for row in rows}
         except FileNotFoundError:
             return "index.jsonl is missing"
-        except (OSError, ValueError, KeyError, TypeError):
+        except OSError, ValueError, KeyError, TypeError:
             return "index.jsonl cannot be parsed"
         if listed != expected:
             extra = len(listed.keys() - expected.keys())

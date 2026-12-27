@@ -2,7 +2,7 @@ import os
 import stat
 import tomllib
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Literal, Self
 
 import platformdirs
 import tomli_w
@@ -121,7 +121,7 @@ class ProfileConfig(_Strict):
             raise ValueError(f"cannot expand {str(destination)!r}: {error}") from error
 
     @model_validator(mode="after")
-    def _oauth_settings_need_oauth2(self) -> "ProfileConfig":
+    def _oauth_settings_need_oauth2(self) -> Self:
         if "oauth" in self.model_fields_set and self.auth != "oauth2":
             raise ValueError('oauth settings require auth = "oauth2"')
         return self

@@ -35,7 +35,8 @@ jobs:
     with:
       pre-hk: uv sync --locked
 
-  # hk runs the unit tests on one Python version; this covers every supported one.
+  # hk runs the unit tests on one Python version; this covers every supported one
+  # and the free-threaded build ("t").
   test:
     timeout-minutes: 10
     runs-on: ubuntu-latest
@@ -44,7 +45,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ["3.12", "3.13"]
+        python: ["3.14", "3.14t", "3.15"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

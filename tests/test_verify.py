@@ -1,15 +1,14 @@
 import hashlib
 import json
 import shutil
+from compression import zstd
 from pathlib import Path
 
 import pytest
-import zstandard
 
-from jmapvault import store
 from jmapvault.lock import run_lock
 from jmapvault.state import StateDB, state_db_path
-from jmapvault.store import CompressionUnavailableError, Store, atomic_write_jsonl
+from jmapvault.store import Store, atomic_write_jsonl
 from jmapvault.verify import Problem, verify_backup
 from tests.mail_helpers import put_bytes
 
@@ -176,7 +175,7 @@ def test_deep_detects_corrupt_mail(backup, compress):
     relpath = backup.add_mail("e1", b"hello", compress=compress)
     backup.write_mail_index()
     tampered = b"tampered"
-    backup.write(relpath, zstandard.ZstdCompressor().compress(tampered) if compress else tampered)
+    backup.write(relpath, zstd.compress(tampered) if compress else tampered)
 
     report = backup.verify(deep=True)
 
@@ -190,6 +189,27 @@ def test_deep_reports_undecodable_zstd_as_corrupt(backup):
     backup.write(relpath, b"not zstd at all")
 
     assert kinds(backup.verify(deep=True)) == ["corrupt"]
+
+
+def test_deep_reports_truncated_zstd_as_corrupt(backup):
+    relpath = backup.add_mail("e1", b"hello", compress=True)
+    backup.write_mail_index()
+    stored = backup.destination / relpath
+    stored.write_bytes(stored.read_bytes()[:-1])
+
+    assert kinds(backup.verify(deep=True)) == ["corrupt"]
+
+
+def test_deep_reads_messages_compressed_by_earlier_versions(backup):
+    """Written by the ``zstandard`` package: a stream, so without the content size."""
+    relpath = backup.add_mail("e1", b"Subject: old\r\n\r\nbody\r\n", compress=True)
+    backup.write_mail_index()
+    backup.write(
+        relpath,
+        bytes.fromhex("28b52ffd0058b100005375626a6563743a206f6c640d0a0d0a626f64790d0a"),
+    )
+
+    assert backup.verify(deep=True).problems == []
 
 
 def test_deep_detects_corrupt_contact_and_sieve(backup):
@@ -379,14 +399,3 @@ def test_ids_differing_only_in_case_verify_clean_and_orphans_report_decoded_acco
 
     assert kinds(report) == ["orphan"]
     assert report.problems[0].account_id == ACCOUNT
-
-
-def test_deep_without_zstandard_is_refused_rather_than_reported_as_corruption(backup, monkeypatch):
-    backup.add_mail("e1", b"one", compress=True)
-    backup.write_mail_index()
-    monkeypatch.setattr(store, "_zstandard", lambda: None)
-
-    with pytest.raises(CompressionUnavailableError, match="zstandard"):
-        backup.verify(deep=True)
-
-    assert verify_backup(backup.destination, deep=False).problems == []

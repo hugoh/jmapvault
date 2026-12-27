@@ -40,7 +40,7 @@ class ContainerTree:
         path = store.absolute(store.container_index_path(account_id, area, name))
         try:
             rows: list[dict[str, Any]] = json.loads(path.read_text())
-        except (FileNotFoundError, ValueError):
+        except FileNotFoundError, ValueError:
             return
         for row in rows:
             self._containers[row["id"]] = Container(

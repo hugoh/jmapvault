@@ -10,7 +10,7 @@ from jmap.core.errors import JMAPError
 from jmap.models.mail.objects import Email
 from jmap.models.responses import GetResponse
 
-from jmapvault.engine import Plan, SyncContext, describe_error
+from jmapvault.engine import SyncContext, describe_error
 from jmapvault.errors import AuthenticationFailed, reraise_if_authentication_failure
 from jmapvault.retry import download_blob_to
 from jmapvault.state import Item
@@ -71,7 +71,7 @@ class _Downloaded:
     size: int
 
 
-class MailSyncer(PlannedSyncer):
+class MailSyncer(PlannedSyncer[MailPlan]):
     """Mail sync: planned as in ``syncers.planning``; emails are immutable, so a
     present email only has its mailboxes and keywords refreshed.
     """
@@ -89,8 +89,7 @@ class MailSyncer(PlannedSyncer):
             item is not None and item.deleted_at is None and ctx.store.absolute(item.path).exists()
         )
 
-    async def screen(self, ctx: SyncContext, plan: SyncPlan, exclusions: Exclusions) -> None:
-        assert isinstance(plan, MailPlan)
+    async def screen(self, ctx: SyncContext, plan: MailPlan, exclusions: Exclusions) -> None:
         screened = await screen_missing(
             ctx, MAIL_KIND, exclusions, plan.missing_ids, self._page_size_for(ctx), with_size=True
         )
@@ -99,8 +98,7 @@ class MailSyncer(PlannedSyncer):
             plan.missing_bytes = total if plan.missing_ids else None
             plan.screened = True
 
-    async def apply(self, ctx: SyncContext, plan: Plan) -> None:
-        assert isinstance(plan, MailPlan)
+    async def apply(self, ctx: SyncContext, plan: MailPlan) -> None:
         mailbox_state = plan.container_state
         if plan.containers_changed:
             mailbox_state = await self._write_mailboxes(

@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
-from typing import Protocol
+from typing import Any, Protocol
 
 import anyio
 from jmap.aio import AsyncJMAPClient
@@ -24,7 +24,7 @@ from jmapvault.runreport import (
     write_run_report,
 )
 from jmapvault.state import IN_MEMORY, StateDB, state_db_path, utc_now
-from jmapvault.store import Store, remove_stale_temp_files, require_zstandard
+from jmapvault.store import Store, remove_stale_temp_files
 
 logger = logging.getLogger(__name__)
 
@@ -102,8 +102,12 @@ class SyncContext:
         )
 
 
-class Syncer(Protocol):
-    """A syncer runs for an account that advertises any of ``capabilities``."""
+class Syncer[P: Plan = Any](Protocol):
+    """A syncer runs for an account that advertises any of ``capabilities``.
+
+    ``P`` is the plan it makes and applies; the engine only passes it from one to the
+    other, so a plain ``Syncer`` stands for any of them.
+    """
 
     data_type: str
 
@@ -115,9 +119,9 @@ class Syncer(Protocol):
     @property
     def capabilities(self) -> tuple[str, ...]: ...
 
-    async def plan(self, ctx: SyncContext) -> Plan: ...
+    async def plan(self, ctx: SyncContext) -> P: ...
 
-    async def apply(self, ctx: SyncContext, plan: Plan) -> None: ...
+    async def apply(self, ctx: SyncContext, plan: P) -> None: ...
 
 
 def _app_version() -> str:
@@ -154,12 +158,6 @@ async def run_backup(
     """
     from jmapvault.syncers import default_syncers
 
-    if (
-        profile.mail.compress == "zstd"
-        and "mail" in profile.types
-        and (only is None or "mail" in only)
-    ):
-        require_zstandard()  # else every single email would fail on its own
     syncers = default_syncers()
     destination = profile.destination
     if dry_run:

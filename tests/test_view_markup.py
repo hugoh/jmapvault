@@ -20,6 +20,7 @@ from jmapvault.runreport import ErrorEntry, RunReport
 from jmapvault.runreport_view import render_run_report
 from jmapvault.state import StateDB
 from jmapvault.status_view import render_status
+from jmapvault.tables import styled
 from jmapvault.verify import Problem, VerifyReport
 from jmapvault.verify_view import render_verify_report
 
@@ -84,10 +85,17 @@ def verify_integrity(text, console):
     "render", [containers, discovery, run_report, status, verify, verify_integrity]
 )
 def test_text_is_shown_literally(render, text):
-    if render is verify_integrity and text.startswith(":"):
-        pytest.skip("SQLite's own messages hold no emoji codes")
+
     output = io.StringIO()
 
     render(text, Console(file=output, width=200))
 
     assert text in output.getvalue()
+
+
+@pytest.mark.parametrize("value", [*TEXTS, "back\\", "[/]"])
+def test_styled_applies_only_the_tags_of_the_template(value):
+    text = styled(t"[red]error {value}[/] {3:02d} {value!r}")
+
+    assert text.plain == f"error {value} 03 {value!r}"
+    assert [(s.start, s.end, s.style) for s in text.spans] == [(0, 6 + len(value), "red")]

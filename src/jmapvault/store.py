@@ -7,17 +7,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from jmapvault.errors import JmapvaultError
-
 TRASH_DIR = ".trash"
 TEMP_SUFFIX = ".tmp"
 ZSTD_SUFFIX = ".zst"
 _SAFE_COMPONENT = re.compile(r"[A-Za-z0-9_-]+")
 _SAFE_NAME = re.compile(r"[A-Za-z0-9_.-]+")
-
-
-class CompressionUnavailableError(JmapvaultError):
-    pass
 
 
 def validate_component(value: str) -> str:
@@ -52,31 +46,6 @@ def _validate_name(value: str) -> str:
     if value in {".", ".."} or not _SAFE_NAME.fullmatch(value):
         raise ValueError(f"unsafe file name {value!r}")
     return value
-
-
-def _zstandard() -> Any:
-    try:
-        import zstandard
-    except ImportError:
-        return None
-    return zstandard
-
-
-def require_zstandard() -> Any:
-    zstandard = _zstandard()
-    if zstandard is None:
-        raise CompressionUnavailableError(
-            "zstd-compressed messages need the 'zstandard' package, which is missing; "
-            "install jmapvault[zstd]"
-        )
-    return zstandard
-
-
-def require_readable(paths: Iterable[str]) -> None:
-    """Fail early when stored files are compressed and cannot be read here, so that
-    a missing package is never mistaken for a corrupt file."""
-    if any(path.endswith(ZSTD_SUFFIX) for path in paths):
-        require_zstandard()
 
 
 def _fsync_directory(directory: Path) -> None:

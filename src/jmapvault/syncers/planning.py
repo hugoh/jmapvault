@@ -49,11 +49,11 @@ class SyncPlan(Plan):
         return not (self.missing_ids or self.refresh_ids or self.destroyed_ids)
 
 
-class PlannedSyncer:
+class PlannedSyncer[P: SyncPlan = SyncPlan]:
     data_type: str
     kind: ContainerKind
     container_index_name: str
-    plan_type: ClassVar[type[SyncPlan]] = SyncPlan
+    plan_type: type[P]
     listing_query: ClassVar[dict[str, Any]] = {}
     refreshes_in_listing_summary: ClassVar[bool] = True
 
@@ -89,7 +89,7 @@ class PlannedSyncer:
         )
         return damaged
 
-    async def screen(self, ctx: SyncContext, plan: SyncPlan, exclusions: Exclusions) -> None:
+    async def screen(self, ctx: SyncContext, plan: P, exclusions: Exclusions) -> None:
         screened = await screen_missing(
             ctx, self.kind, exclusions, plan.missing_ids, self._page_size_for(ctx)
         )
@@ -108,7 +108,7 @@ class PlannedSyncer:
         item = ctx.state.get_item(ctx.account_id, self.kind.object_type, item_id)
         return self.item_present(ctx, item)
 
-    async def plan(self, ctx: SyncContext) -> SyncPlan:
+    async def plan(self, ctx: SyncContext) -> P:
         exclusions = await plan_exclusions(ctx, self.kind)
         plan = await self._plan_items(ctx, exclusions)
         plan.exclusions = exclusions
@@ -116,7 +116,7 @@ class PlannedSyncer:
             await self.screen(ctx, plan, exclusions)
         return self._finish_plan(ctx, plan)
 
-    async def _plan_items(self, ctx: SyncContext, exclusions: Exclusions | None) -> SyncPlan:
+    async def _plan_items(self, ctx: SyncContext, exclusions: Exclusions | None) -> P:
         since = ctx.state.get_sync_state(ctx.account_id, self.kind.object_type)
         if since is None or (exclusions is not None and exclusions.reincluded):
             return await self._plan_listing(ctx)
@@ -136,7 +136,7 @@ class PlannedSyncer:
 
     async def _plan_incremental(
         self, ctx: SyncContext, changes: ChangeSet, exclusions: Exclusions | None
-    ) -> SyncPlan:
+    ) -> P:
         pending = ctx.state.pending_ids(ctx.account_id, self.kind.object_type)
         touched = dict.fromkeys(
             [
@@ -182,7 +182,7 @@ class PlannedSyncer:
         plan.containers_changed = not changes.is_empty
         plan.container_state = changes.new_state
 
-    async def _plan_listing(self, ctx: SyncContext) -> SyncPlan:
+    async def _plan_listing(self, ctx: SyncContext) -> P:
         object_type = self.kind.object_type
         pending = ctx.state.pending_ids(ctx.account_id, object_type)
         listed = await list_everything(
@@ -202,7 +202,7 @@ class PlannedSyncer:
             listing=True,
         )
 
-    def _finish_plan(self, ctx: SyncContext, plan: SyncPlan) -> SyncPlan:
+    def _finish_plan(self, ctx: SyncContext, plan: P) -> P:
         if ctx.profile.allow_delete:
             plan.purgeable = len(expired_tombstones(ctx, self.kind.object_type))
         plan.count = len(plan.missing_ids)

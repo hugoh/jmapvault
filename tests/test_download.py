@@ -1,11 +1,11 @@
 import hashlib
+from compression import zstd
 from pathlib import Path
 
 import anyio
 import httpx
 import pytest
 import respx
-import zstandard
 from jmap.core.ids import Id
 
 from jmapvault.config import RetriesConfig
@@ -83,7 +83,7 @@ async def test_zstd_stream_decompresses_to_the_original(client, tmp_path):
     assert blob.sha256 == hashlib.sha256(BODY).hexdigest()
     assert blob.size == len(BODY)
     with blob.path.open("rb") as handle:
-        assert zstandard.ZstdDecompressor().stream_reader(handle).read() == BODY
+        assert zstd.decompress(handle.read()) == BODY
 
 
 async def test_response_body_is_never_read_whole(client, tmp_path, monkeypatch):
@@ -196,19 +196,6 @@ async def test_declared_content_length_over_the_cap_aborts_early(client, tmp_pat
         await fetch(client, tmp_path, max_bytes=100)
 
     assert consumed == []
-    assert leftovers(tmp_path) == []
-
-
-async def test_zstd_unavailable_fails_before_requesting(client, tmp_path, monkeypatch):
-    from jmapvault import store
-
-    monkeypatch.setattr(store, "_zstandard", lambda: None)
-    route = respx.get(url__regex=DOWNLOAD_RE).mock(return_value=streamed(CHUNKS))
-
-    with pytest.raises(store.CompressionUnavailableError):
-        await fetch(client, tmp_path, compress=True)
-
-    assert route.call_count == 0
     assert leftovers(tmp_path) == []
 
 

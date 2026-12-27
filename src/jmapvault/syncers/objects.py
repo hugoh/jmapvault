@@ -13,7 +13,7 @@ from typing import Any
 from jmap.core.errors import JMAPError
 from jmap.models.responses import GetResponse
 
-from jmapvault.engine import Plan, SyncContext, describe_error
+from jmapvault.engine import SyncContext, describe_error
 from jmapvault.errors import reraise_if_authentication_failure
 from jmapvault.state import Item
 from jmapvault.store import json_bytes, write_bytes_if_changed
@@ -47,6 +47,7 @@ class ObjectSyncer(PlannedSyncer):
     server, which is what ``remove_excluded`` goes by (see ``syncers.exclusions``).
     """
 
+    plan_type = SyncPlan
     capabilities: tuple[str, ...]
     export_suffix: str
 
@@ -95,8 +96,7 @@ class ObjectSyncer(PlannedSyncer):
             return False
         return not self.wants_export(ctx) or self._has_export(item)
 
-    async def apply(self, ctx: SyncContext, plan: Plan) -> None:
-        assert isinstance(plan, SyncPlan)
+    async def apply(self, ctx: SyncContext, plan: SyncPlan) -> None:
         container_state = plan.container_state
         exclusions = plan.exclusions
         if plan.containers_changed:
