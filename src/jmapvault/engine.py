@@ -17,7 +17,7 @@ from jmapvault.exit_codes import ExitCode
 from jmapvault.lock import run_lock
 from jmapvault.runreport import ErrorEntry, RunReport, TypeStats, write_run_report
 from jmapvault.state import IN_MEMORY, StateDB, state_db_path, utc_now
-from jmapvault.store import Store, remove_stale_temp_files
+from jmapvault.store import Store, remove_stale_temp_files, require_zstandard
 
 logger = logging.getLogger(__name__)
 
@@ -147,6 +147,12 @@ async def run_backup(
     """
     from jmapvault.syncers import default_syncers
 
+    if (
+        profile.mail.compress == "zstd"
+        and "mail" in profile.types
+        and (only is None or "mail" in only)
+    ):
+        require_zstandard()  # else every single email would fail on its own
     syncers = default_syncers()
     destination = profile.destination
     if dry_run:
