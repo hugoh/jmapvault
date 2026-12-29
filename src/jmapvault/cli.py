@@ -24,6 +24,7 @@ from jmapvault.config import (
     ProfileConfig,
     default_config_path,
     load_config,
+    load_effective_config,
     parse_config,
     save_config,
     select_profile,
@@ -745,7 +746,8 @@ def auth_set(
                 f"profile {name!r} uses OAuth2; run `jmapvault auth login` instead of `auth set`"
             )
         secret = _read_secret_from_stdin() if from_stdin else _prompt_secret()
-        store_secret(profile, secret)
+        _, effective = _select_effective_profile(options)
+        store_secret(effective, secret)
         _warn_if_secret_is_shadowed(profile)
         config.profiles[name] = _merged_profile(
             config, name, {"credential": "keyring"}, options.config_path
@@ -783,7 +785,7 @@ def auth_login(ctx: typer.Context) -> None:
     """Authorize with OAuth2 and store the token in the system keyring."""
     options = _options(ctx)
     try:
-        name, profile = select_profile(load_config(options.config_path), options.profile_name)
+        name, profile = _select_effective_profile(options)
         _require_oauth2(name, profile)
         login_oauth(profile, typer.echo)
     except JmapvaultError as error:
@@ -796,7 +798,7 @@ def auth_logout(ctx: typer.Context) -> None:
     """Delete the stored OAuth2 token."""
     options = _options(ctx)
     try:
-        name, profile = select_profile(load_config(options.config_path), options.profile_name)
+        name, profile = _select_effective_profile(options)
         _require_oauth2(name, profile)
         removed = KeyringTokenStore(profile).delete()
     except JmapvaultError as error:
@@ -817,16 +819,21 @@ def auth_test(ctx: typer.Context) -> None:
     _with_session(_options(ctx), _print_session)
 
 
+def _select_effective_profile(options: Options) -> tuple[str, ProfileConfig]:
+    config = load_effective_config(options.config_path, options.profile_name)
+    return select_profile(config, options.profile_name)
+
+
 def _load_config(options: Options) -> Config:
     try:
-        return load_config(options.config_path)
+        return load_effective_config(options.config_path, options.profile_name)
     except JmapvaultError as error:
         raise _fail(str(error)) from error
 
 
 def _load_profile(options: Options) -> ProfileConfig:
     try:
-        _, profile = select_profile(load_config(options.config_path), options.profile_name)
+        _, profile = _select_effective_profile(options)
     except JmapvaultError as error:
         raise _fail(str(error)) from error
     return profile

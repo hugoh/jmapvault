@@ -85,7 +85,7 @@ split automatically.
 | Logging | stdlib `logging` + `rich.logging.RichHandler`; `--log-format json` for scheduled runs | |
 | Retries | `jmaplib` `RetryPolicy` (API calls), `stamina` (blob downloads only) | jmaplib's client does not retry downloads; both use the profile's `retries` settings. |
 | Concurrency | `anyio` task groups + `CapacityLimiter` | |
-| Config | `pydantic`, `tomllib`, `tomlkit` | `tomlkit` edits the file in place, keeping comments. Only the config path and the secret can come from the environment. |
+| Config | `pydantic`, `tomllib`, `tomlkit` | `tomlkit` edits the file in place, keeping comments. The config path, the secret, and the profile's `user`, `destination` and `server` can come from the environment. |
 | Secrets | `keyring`, `password_command`, env var | |
 | iCalendar export | `icalendar` | |
 | vCard export | in-house JSContact → vCard 4 mapping (RFC 9555) | Narrow scope; add a library if one emerges. |
@@ -102,6 +102,12 @@ Profiles are `[profiles.<name>]` tables validated by pydantic models in
 `jmapvault.config`, with unknown keys rejected. The keys are documented once,
 in [docs/configuration.md](docs/configuration.md), with a commented example in
 [examples/config.toml](examples/config.toml).
+
+`JMAPVAULT_USER`, `JMAPVAULT_DESTINATION` and `JMAPVAULT_SERVER` override the
+selected profile before validation (`config.load_effective_config`), so the
+file may leave out the required keys among them. With several profiles and none
+selected they are ignored. Commands that save the config start from the file
+alone (`config.load_config`), so an override is never written to it.
 
 Credential resolution order: `JMAPVAULT_PASSWORD` / `JMAPVAULT_TOKEN` env var →
 `password_command` → keyring; with several profiles, `--all-profiles` skips
