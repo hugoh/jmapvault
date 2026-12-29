@@ -8,7 +8,8 @@ rejected. See [examples/config.toml](https://github.com/hugoh/jmapvault/blob/mai
 Each profile is a table `[profiles.<name>]`. After writing one by hand, run
 `jmapvault --profile <name> init` once to prepare its backup directory:
 `backup` refuses a directory that was never prepared, so that a disk that is
-not mounted does not start a new full backup in its place.
+not mounted does not start a new full backup in its place. `backup --init`
+prepares it on the way; see [Starting a backup unattended](operations.md#starting-a-backup-unattended).
 
 | Key | Type | Default | Description |
 |---|---|---|---|

@@ -17,6 +17,18 @@ the server; ordinary runs only look at what changed there. For a corrupt file,
 delete it first, then repair. An item the server no longer has is marked as
 deleted.
 
+## Starting a backup unattended
+
+`backup` refuses a directory that `init` never prepared, since that is most
+likely a disk that is not mounted. Where nobody can run `init` first, such as
+in a container that starts with an empty disk, `backup --init` prepares the
+directory if it is absent or empty, and otherwise carries on with the backup
+it holds. It refuses a directory that holds anything else.
+
+Pass it only when a new backup is expected, for example when your snapshot tool
+has no snapshot to restore. On every run it would defeat the check: an
+unmounted disk leaves an empty directory.
+
 ## Pairing with restic or borg
 
 jmapvault keeps a current mirror; use a snapshot tool for history,

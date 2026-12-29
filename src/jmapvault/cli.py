@@ -46,7 +46,7 @@ from jmapvault.export import (
 )
 from jmapvault.export.view import render_export_result
 from jmapvault.logging_setup import LogFormat, configure_logging
-from jmapvault.meta import check_meta, ensure_meta
+from jmapvault.meta import check_meta, ensure_meta, prepare_destination
 from jmapvault.oauth import login_oauth
 from jmapvault.progress import ProgressMode, choose_reporter
 from jmapvault.restore import Conflict, RestoreError, RestoreOptions, RestoreResult, run_restore
@@ -202,6 +202,10 @@ def backup(
         bool,
         typer.Option("--all-profiles", help="Back up every profile in turn, sorted by name."),
     ] = False,
+    init_destination: Annotated[
+        bool,
+        typer.Option("--init", help="Start a new backup if the directory is empty or absent."),
+    ] = False,
 ) -> None:
     """Run a backup."""
     options = _options(ctx)
@@ -210,7 +214,16 @@ def backup(
         profile = _load_profile(options)
         _check_selection(requested, [profile])
         raise typer.Exit(
-            _backup_profile(options, profile, requested, concurrency, dry_run, progress, repair)
+            _backup_profile(
+                options,
+                profile,
+                requested,
+                concurrency,
+                dry_run,
+                progress,
+                repair,
+                init_destination=init_destination,
+            )
         )
     if options.profile_name is not None:
         raise _fail("--all-profiles cannot be combined with --profile")
@@ -225,7 +238,15 @@ def backup(
         profile = config.profiles[name]
         try:
             code = _backup_profile(
-                options, profile, requested, concurrency, dry_run, progress, repair, use_env
+                options,
+                profile,
+                requested,
+                concurrency,
+                dry_run,
+                progress,
+                repair,
+                use_env=use_env,
+                init_destination=init_destination,
             )
         except typer.Exit as fatal:
             code = fatal.exit_code
@@ -241,7 +262,9 @@ def _backup_profile(
     dry_run: bool,
     progress: ProgressMode,
     repair: bool,
+    *,
     use_env: bool = True,
+    init_destination: bool = False,
 ) -> int:
     if concurrency is not None:
         profile = copy.replace(profile, concurrency=concurrency)
@@ -254,7 +277,8 @@ def _backup_profile(
 
     try:
         if not dry_run:
-            check_meta(profile.destination, server=profile.server, user=profile.user)
+            prepare = prepare_destination if init_destination else check_meta
+            prepare(profile.destination, server=profile.server, user=profile.user)
         with reporter:
             report = _connect_and_run(profile, run, use_env=use_env)
     except (OSError, sqlite3.Error) as error:

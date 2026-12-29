@@ -134,7 +134,8 @@ the token is retried like any other.
 
 The backup directory carries a small `.jmapvault/meta.toml` (server URL, user,
 account ids, format version, created-at) so a moved backup can be identified
-and an accidental cross-profile write is refused. Only `init` creates it:
+and an accidental cross-profile write is refused. Only `init` and
+`backup --init` create it, the latter only in an absent or empty directory:
 `backup` refuses a destination without one, since that is most likely a disk
 that is not mounted.
 
@@ -601,7 +602,7 @@ jmapvault discover [--json]
 jmapvault containers [--type T ...] [--json]  # containers and whether backed up
 jmapvault mailboxes [--json]           # containers --type mail
 jmapvault backup [--only TYPES] [--dry-run] [--repair] [--concurrency N]
-                 [--progress auto|rich|log|none] [--all-profiles]
+                 [--progress auto|rich|log|none] [--all-profiles] [--init]
 jmapvault status
 jmapvault verify [--deep] [--json]     # state vs files; --deep re-hashes
 jmapvault export mail --format maildir|mbox --output DIR [--account ID]
