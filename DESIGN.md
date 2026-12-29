@@ -435,6 +435,10 @@ When rules are configured, or were in force on the last run, `plan()` fetches
   mention its objects, so the run does a full listing instead. After an unsettled listing
   the stored ids are not updated, so the next run lists again.
 
+A rule that matches no container of the account is logged as a warning on
+every run, dry or not. It is not an error: deleting a folder must not fail the
+backup.
+
 Objects moved into or out of an excluded container arrive as `updated`
 through `/changes` and are handled by the rules above.
 
