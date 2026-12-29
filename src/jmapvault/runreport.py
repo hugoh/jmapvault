@@ -39,6 +39,7 @@ class RunReport(BaseModel):
     stats: dict[str, TypeStats] = {}
     errors: list[ErrorEntry] = []
     plan: list[str] = []
+    unfinished: list[str] = []
 
     def stats_payload(self) -> dict[str, Any]:
         return {name: stats.model_dump() for name, stats in self.stats.items()}

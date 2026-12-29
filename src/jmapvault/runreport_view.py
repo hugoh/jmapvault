@@ -34,6 +34,13 @@ def render_run_report(report: RunReport, console: Console, report_path: Path | N
         if hidden > 0:
             location = f"{META_DIR}/{RUNS_DIR}/{report_path.name}" if report_path else RUNS_DIR
             console.print(f"... and {hidden} more; see {location}", markup=False, highlight=False)
+    if report.unfinished:
+        console.print(
+            f"Time is up; not finished: {', '.join(report.unfinished)}. "
+            "What was fetched is kept: run again to continue.",
+            markup=False,
+            highlight=False,
+        )
     if report_path is not None:
         console.print(f"Run report: {report_path}", markup=False, highlight=False, soft_wrap=True)
 

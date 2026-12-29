@@ -47,7 +47,15 @@ def make_profile(destination: Path, **overrides) -> ProfileConfig:
     return ProfileConfig.model_validate(values)
 
 
-async def backup(profile: ProfileConfig, *, only=None, dry_run=False, reporter=None, repair=False):
+async def backup(
+    profile: ProfileConfig,
+    *,
+    only=None,
+    dry_run=False,
+    reporter=None,
+    repair=False,
+    deadline=None,
+):
     client = await connect(profile, httpx.BasicAuth("alice@example.com", "pw"))
     async with client:
         return await run_backup(
@@ -57,6 +65,7 @@ async def backup(profile: ProfileConfig, *, only=None, dry_run=False, reporter=N
             dry_run=dry_run,
             reporter=reporter or QuietReporter(),
             repair=repair,
+            deadline=deadline,
         )
 
 

@@ -1,10 +1,12 @@
 import copy
 import logging
+import re
 import sqlite3
 import sys
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, get_args
@@ -36,7 +38,7 @@ from jmapvault.discovery import discover_session
 from jmapvault.discovery_view import render_report
 from jmapvault.engine import run_backup
 from jmapvault.errors import CredentialError, JmapvaultError
-from jmapvault.exit_codes import ExitCode
+from jmapvault.exit_codes import ExitCode, worst_exit_code
 from jmapvault.export import (
     ExportFormat,
     ExportResult,
@@ -177,6 +179,18 @@ def _show_containers(options: Options, requested: list[str] | None, as_json: boo
         render_container_report(report, Console())
 
 
+_DURATION = re.compile(r"(?:(?P<hours>\d+)h)?(?:(?P<minutes>\d+)m)?(?:(?P<seconds>\d+)s)?")
+
+
+def parse_duration(text: str) -> timedelta:
+    match = _DURATION.fullmatch(text)
+    parts = match.groupdict(default="0") if match else {}
+    duration = timedelta(**{unit: int(value) for unit, value in parts.items()})
+    if not duration:
+        raise typer.BadParameter(f"{text!r} is not a duration such as 45s, 90m, 2h or 1h30m")
+    return duration
+
+
 @app.command()
 def backup(
     ctx: typer.Context,
@@ -202,12 +216,21 @@ def backup(
         bool,
         typer.Option("--all-profiles", help="Back up every profile in turn, sorted by name."),
     ] = False,
+    max_duration: Annotated[
+        timedelta | None,
+        typer.Option(
+            parser=parse_duration,
+            metavar="DURATION",
+            help="Stop after this long (90m, 1h30m), keep what was fetched and exit 3.",
+        ),
+    ] = None,
     init_destination: Annotated[
         bool,
         typer.Option("--init", help="Start a new backup if the directory is empty or absent."),
     ] = False,
 ) -> None:
     """Run a backup."""
+    deadline = time.monotonic() + max_duration.total_seconds() if max_duration else None
     options = _options(ctx)
     requested = _parse_types(only)
     if not all_profiles:
@@ -223,6 +246,7 @@ def backup(
                 progress,
                 repair,
                 init_destination=init_destination,
+                deadline=deadline,
             )
         )
     if options.profile_name is not None:
@@ -247,10 +271,11 @@ def backup(
                 repair,
                 use_env=use_env,
                 init_destination=init_destination,
+                deadline=deadline,
             )
         except typer.Exit as fatal:
             code = fatal.exit_code
-        exit_code = max(exit_code, code)
+        exit_code = worst_exit_code(exit_code, code)
     raise typer.Exit(exit_code)
 
 
@@ -265,6 +290,7 @@ def _backup_profile(
     *,
     use_env: bool = True,
     init_destination: bool = False,
+    deadline: float | None = None,
 ) -> int:
     if concurrency is not None:
         profile = copy.replace(profile, concurrency=concurrency)
@@ -272,7 +298,13 @@ def _backup_profile(
 
     async def run(client: AsyncJMAPClient) -> RunReport:
         return await run_backup(
-            profile, client, only=requested, dry_run=dry_run, reporter=reporter, repair=repair
+            profile,
+            client,
+            only=requested,
+            dry_run=dry_run,
+            reporter=reporter,
+            repair=repair,
+            deadline=deadline,
         )
 
     try:

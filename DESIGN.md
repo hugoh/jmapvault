@@ -607,6 +607,7 @@ jmapvault containers [--type T ...] [--json]  # containers and whether backed up
 jmapvault mailboxes [--json]           # containers --type mail
 jmapvault backup [--only TYPES] [--dry-run] [--repair] [--concurrency N]
                  [--progress auto|rich|log|none] [--all-profiles] [--init]
+                 [--max-duration DURATION]
 jmapvault status
 jmapvault verify [--deep] [--json]     # state vs files; --deep re-hashes
 jmapvault export mail --format maildir|mbox --output DIR [--account ID]
@@ -626,8 +627,14 @@ jmapvault restore mail|contacts|calendars|sieve|settings [--apply]
 - `backup --all-profiles` runs every profile in turn, sorted by name, each
   with its own lock and state, and prints a header and summary per profile.
   A fatal error in one profile does not stop the others. The exit code is
-  the highest of the per-profile codes. It cannot be combined with
-  `--profile`.
+  the most severe of the per-profile codes (`exit_codes.worst_exit_code`:
+  2, 3, 1, 0). It cannot be combined with `--profile`.
+- `backup --max-duration` sets one deadline for the whole command. The engine
+  runs each syncer in a cancel scope that ends then, and does not start the
+  remaining ones. Cancelling is as safe as a crash: downloaded emails are
+  committed in a shielded scope, and the sync state is only stored in a type's
+  final transaction, so the next run plans the rest again. The report's
+  `unfinished` lists the types cut short.
 - `backup --repair` adds the live items with a missing file to the plan.
   Ordinary runs do not check, since that means one `stat` per stored file.
 - `backup --dry-run` prints its plan, one line per account and data type, on
@@ -663,7 +670,8 @@ jmapvault restore mail|contacts|calendars|sieve|settings [--apply]
     VEVENTs merged into one VCALENDAR with VTIMEZONEs de-duplicated by TZID.
 
 Exit codes: `0` success, `1` completed with item errors, `2` fatal
-(config, auth, lock held, server unreachable after retries).
+(config, auth, lock held, server unreachable after retries), `3` incomplete
+(stopped by `--max-duration`).
 
 ## Errors, retries, concurrency
 
