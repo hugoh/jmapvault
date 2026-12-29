@@ -259,8 +259,7 @@ class MailSyncer(PlannedSyncer[MailPlan]):
         except BaseExceptionGroup as failures:
             raise main_failure(failures) from failures
         finally:
-            with anyio.CancelScope(shield=True):
-                await self._commit(ctx, downloaded)
+            await self._commit(ctx, downloaded)
 
     async def _feed(
         self,
@@ -302,7 +301,8 @@ class MailSyncer(PlannedSyncer[MailPlan]):
             return
         results = sink[:]
         sink.clear()
-        await to_thread.run_sync(ctx.store.sync_files, [result.path for result in results])
+        with anyio.CancelScope(shield=True):
+            await to_thread.run_sync(ctx.store.sync_files, [result.path for result in results])
         with ctx.state.transaction():
             for result in results:
                 MailSyncer._upsert(ctx, result)

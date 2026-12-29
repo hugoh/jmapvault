@@ -4,8 +4,8 @@
 
 `--profile` can be left out when the config holds a single profile.
 `backup --all-profiles` runs every profile in turn, sorted by name, and exits
-with the highest per-profile code; a fatal error in one profile does not stop
-the others. It cannot be combined with `--profile`.
+with the most severe per-profile code (2, then 3, then 1); a fatal error in one
+profile does not stop the others. It cannot be combined with `--profile`.
 `backup` accepts `--only mail,contacts` (any of `mail`, `contacts`,
 `calendars`, `sieve`, `settings`; each must be in the profile's `types`, or in
 at least one profile's with `--all-profiles`) and `--concurrency N`. `verify --deep`
@@ -16,6 +16,30 @@ If `verify` reports missing files, `backup --repair` fetches them again from
 the server; ordinary runs only look at what changed there. For a corrupt file,
 delete it first, then repair. An item the server no longer has is marked as
 deleted.
+
+## Limiting how long a run takes
+
+`backup --max-duration 2h` (or `45s`, `90m`, `1h30m`) stops the run once that
+time has passed. Emails already downloaded are kept and recorded, transfers in
+progress are dropped, and the run exits 3: run it again to continue. A long
+first backup can so be spread over several runs. Until one of them finishes,
+`index.jsonl` does not list the new emails.
+
+With `--all-profiles`, the profiles share the time. The limit does not cover
+connecting to the server, or the last local writes, so leave some margin before
+a hard limit such as a container's.
+
+## Starting a backup unattended
+
+`backup` refuses a directory that `init` never prepared, since that is most
+likely a disk that is not mounted. Where nobody can run `init` first, such as
+in a container that starts with an empty disk, `backup --init` prepares the
+directory if it is absent or empty, and otherwise carries on with the backup
+it holds. It refuses a directory that holds anything else.
+
+Pass it only when a new backup is expected, for example when your snapshot tool
+has no snapshot to restore. On every run it would defeat the check: an
+unmounted disk leaves an empty directory.
 
 ## Pairing with restic or borg
 
@@ -48,6 +72,10 @@ Scheduled runs should use `--log-format json --progress log`.
 | 0 | Success |
 | 1 | Completed, but some items or data types had errors |
 | 2 | Fatal: bad config, authentication failure, lock held, server unreachable |
+| 3 | Incomplete: stopped by `--max-duration`; run again to continue |
+
+A run that is both incomplete and had errors exits 3; its report lists the
+errors.
 
 A type the server does not offer is skipped with a log line. If the backup
 already holds items of that type, the run exits 1 instead: the server or the

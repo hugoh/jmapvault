@@ -8,7 +8,8 @@ rejected. See [examples/config.toml](https://github.com/hugoh/jmapvault/blob/mai
 Each profile is a table `[profiles.<name>]`. After writing one by hand, run
 `jmapvault --profile <name> init` once to prepare its backup directory:
 `backup` refuses a directory that was never prepared, so that a disk that is
-not mounted does not start a new full backup in its place.
+not mounted does not start a new full backup in its place. `backup --init`
+prepares it on the way; see [Starting a backup unattended](operations.md#starting-a-backup-unattended).
 
 | Key | Type | Default | Description |
 |---|---|---|---|
@@ -64,5 +65,22 @@ not mounted does not start a new full backup in its place.
 | `exports` | list of `ics` | `["ics"]` | Derived formats to write next to the JSON |
 | `exclude_calendars` | list of name patterns or ids | `[]` | Calendars not to back up |
 
-Environment variables: `JMAPVAULT_CONFIG`, `JMAPVAULT_PASSWORD`,
-`JMAPVAULT_TOKEN`.
+## Environment variables
+
+| Variable | Replaces |
+|---|---|
+| `JMAPVAULT_CONFIG` | The path of the config file |
+| `JMAPVAULT_USER` | The profile's `user` |
+| `JMAPVAULT_DESTINATION` | The profile's `destination` |
+| `JMAPVAULT_SERVER` | The profile's `server` |
+| `JMAPVAULT_PASSWORD`, `JMAPVAULT_TOKEN` | The secret; see [Authentication](authentication.md) |
+
+The profile variables win over the file, which can then leave out `user` and
+`destination`: a container can ship one config file and get what differs per
+deployment from its environment. An empty variable counts as unset.
+
+They apply to the profile chosen with `--profile`, or to the only one in the
+file. When there are several and none is chosen, as with
+`backup --all-profiles`, they are ignored with a warning, so that two profiles
+never write to the same directory. `init` and `auth set` never save them to the
+file; both need `user` and `destination` in an existing profile.

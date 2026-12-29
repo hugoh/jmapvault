@@ -13,6 +13,7 @@ fetches the containers and builds a ``ContainerFilter``. Then:
 """
 
 import json
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -24,6 +25,8 @@ from jmapvault.config import ProfileConfig
 from jmapvault.container_filter import ContainerFilter, container_entries
 from jmapvault.engine import SyncContext
 from jmapvault.errors import reraise_if_authentication_failure
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -62,6 +65,13 @@ async def plan_exclusions(ctx: SyncContext, kind: ContainerKind) -> Exclusions |
     container_filter = ContainerFilter(
         patterns, roles, container_entries(fetched.items), hierarchical=kind.hierarchical
     )
+    for rule in container_filter.unused_rules():
+        logger.warning(
+            "exclusion %s matches none of the %s",
+            rule,
+            kind.plural,
+            extra={"account": ctx.account_id, "data_type": kind.data_type},
+        )
     existing = {container.id for container in fetched.items}
     exclusions = Exclusions(
         container_filter,

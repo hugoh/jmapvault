@@ -1,3 +1,4 @@
+import logging
 import os
 import stat
 import tomllib
@@ -18,7 +19,14 @@ from pydantic import (
 from jmapvault.errors import ConfigError
 from jmapvault.store import atomic_write_bytes
 
+logger = logging.getLogger(__name__)
+
 CONFIG_ENV_VAR = "JMAPVAULT_CONFIG"
+PROFILE_ENV_VARS = {
+    "user": "JMAPVAULT_USER",
+    "destination": "JMAPVAULT_DESTINATION",
+    "server": "JMAPVAULT_SERVER",
+}
 APP_NAME = "jmapvault"
 PRIVATE_MODE = 0o600
 
@@ -145,6 +153,37 @@ def parse_config(data: dict, source: Path) -> Config:
 
 
 def load_config(path: Path) -> Config:
+    """The config as the file has it, fit to be saved again."""
+    return parse_config(_read_toml(path), path)
+
+
+def load_effective_config(path: Path, profile_name: str | None) -> Config:
+    """The config to run with: the environment overrides the selected profile.
+
+    Never save it, or the overrides would end up in the file.
+    """
+    data = _read_toml(path)
+    _apply_environment(data, profile_name)
+    return parse_config(data, path)
+
+
+def _apply_environment(data: dict, profile_name: str | None) -> None:
+    overrides = {key: value for key, name in PROFILE_ENV_VARS.items() if (value := os.getenv(name))}
+    profiles = data.get("profiles")
+    if not overrides or not isinstance(profiles, dict):
+        return
+    if profile_name is None and len(profiles) > 1:
+        logger.warning(
+            "%s ignored: the config holds several profiles and none was chosen with --profile",
+            ", ".join(PROFILE_ENV_VARS[key] for key in overrides),
+        )
+        return
+    selected = profile_name or next(iter(profiles), None)
+    if isinstance(profile := profiles.get(selected), dict):
+        profile.update(overrides)
+
+
+def _read_toml(path: Path) -> dict:
     try:
         text = path.read_text()
     except FileNotFoundError:
@@ -154,10 +193,9 @@ def load_config(path: Path) -> Config:
     except OSError as error:
         raise ConfigError(f"cannot read config file {path}: {error}") from error
     try:
-        data = tomllib.loads(text)
+        return tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise ConfigError(f"config file {path} is not valid TOML: {error}") from error
-    return parse_config(data, path)
 
 
 def select_profile(config: Config, name: str | None) -> tuple[str, ProfileConfig]:

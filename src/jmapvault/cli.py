@@ -1,10 +1,12 @@
 import copy
 import logging
+import re
 import sqlite3
 import sys
+import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, get_args
@@ -24,6 +26,7 @@ from jmapvault.config import (
     ProfileConfig,
     default_config_path,
     load_config,
+    load_effective_config,
     parse_config,
     save_config,
     select_profile,
@@ -35,7 +38,7 @@ from jmapvault.discovery import discover_session
 from jmapvault.discovery_view import render_report
 from jmapvault.engine import run_backup
 from jmapvault.errors import CredentialError, JmapvaultError
-from jmapvault.exit_codes import ExitCode
+from jmapvault.exit_codes import ExitCode, worst_exit_code
 from jmapvault.export import (
     ExportFormat,
     ExportResult,
@@ -45,7 +48,7 @@ from jmapvault.export import (
 )
 from jmapvault.export.view import render_export_result
 from jmapvault.logging_setup import LogFormat, configure_logging
-from jmapvault.meta import check_meta, ensure_meta
+from jmapvault.meta import check_meta, ensure_meta, prepare_destination
 from jmapvault.oauth import login_oauth
 from jmapvault.progress import ProgressMode, choose_reporter
 from jmapvault.restore import Conflict, RestoreError, RestoreOptions, RestoreResult, run_restore
@@ -176,6 +179,18 @@ def _show_containers(options: Options, requested: list[str] | None, as_json: boo
         render_container_report(report, Console())
 
 
+_DURATION = re.compile(r"(?:(?P<hours>\d+)h)?(?:(?P<minutes>\d+)m)?(?:(?P<seconds>\d+)s)?")
+
+
+def parse_duration(text: str) -> timedelta:
+    match = _DURATION.fullmatch(text)
+    parts = match.groupdict(default="0") if match else {}
+    duration = timedelta(**{unit: int(value) for unit, value in parts.items()})
+    if not duration:
+        raise typer.BadParameter(f"{text!r} is not a duration such as 45s, 90m, 2h or 1h30m")
+    return duration
+
+
 @app.command()
 def backup(
     ctx: typer.Context,
@@ -201,15 +216,38 @@ def backup(
         bool,
         typer.Option("--all-profiles", help="Back up every profile in turn, sorted by name."),
     ] = False,
+    max_duration: Annotated[
+        timedelta | None,
+        typer.Option(
+            parser=parse_duration,
+            metavar="DURATION",
+            help="Stop after this long (90m, 1h30m), keep what was fetched and exit 3.",
+        ),
+    ] = None,
+    init_destination: Annotated[
+        bool,
+        typer.Option("--init", help="Start a new backup if the directory is empty or absent."),
+    ] = False,
 ) -> None:
     """Run a backup."""
+    deadline = time.monotonic() + max_duration.total_seconds() if max_duration else None
     options = _options(ctx)
     requested = _parse_types(only)
     if not all_profiles:
         profile = _load_profile(options)
         _check_selection(requested, [profile])
         raise typer.Exit(
-            _backup_profile(options, profile, requested, concurrency, dry_run, progress, repair)
+            _backup_profile(
+                options,
+                profile,
+                requested,
+                concurrency,
+                dry_run,
+                progress,
+                repair,
+                init_destination=init_destination,
+                deadline=deadline,
+            )
         )
     if options.profile_name is not None:
         raise _fail("--all-profiles cannot be combined with --profile")
@@ -224,11 +262,20 @@ def backup(
         profile = config.profiles[name]
         try:
             code = _backup_profile(
-                options, profile, requested, concurrency, dry_run, progress, repair, use_env
+                options,
+                profile,
+                requested,
+                concurrency,
+                dry_run,
+                progress,
+                repair,
+                use_env=use_env,
+                init_destination=init_destination,
+                deadline=deadline,
             )
         except typer.Exit as fatal:
             code = fatal.exit_code
-        exit_code = max(exit_code, code)
+        exit_code = worst_exit_code(exit_code, code)
     raise typer.Exit(exit_code)
 
 
@@ -240,7 +287,10 @@ def _backup_profile(
     dry_run: bool,
     progress: ProgressMode,
     repair: bool,
+    *,
     use_env: bool = True,
+    init_destination: bool = False,
+    deadline: float | None = None,
 ) -> int:
     if concurrency is not None:
         profile = copy.replace(profile, concurrency=concurrency)
@@ -248,12 +298,19 @@ def _backup_profile(
 
     async def run(client: AsyncJMAPClient) -> RunReport:
         return await run_backup(
-            profile, client, only=requested, dry_run=dry_run, reporter=reporter, repair=repair
+            profile,
+            client,
+            only=requested,
+            dry_run=dry_run,
+            reporter=reporter,
+            repair=repair,
+            deadline=deadline,
         )
 
     try:
         if not dry_run:
-            check_meta(profile.destination, server=profile.server, user=profile.user)
+            prepare = prepare_destination if init_destination else check_meta
+            prepare(profile.destination, server=profile.server, user=profile.user)
         with reporter:
             report = _connect_and_run(profile, run, use_env=use_env)
     except (OSError, sqlite3.Error) as error:
@@ -745,7 +802,8 @@ def auth_set(
                 f"profile {name!r} uses OAuth2; run `jmapvault auth login` instead of `auth set`"
             )
         secret = _read_secret_from_stdin() if from_stdin else _prompt_secret()
-        store_secret(profile, secret)
+        _, effective = _select_effective_profile(options)
+        store_secret(effective, secret)
         _warn_if_secret_is_shadowed(profile)
         config.profiles[name] = _merged_profile(
             config, name, {"credential": "keyring"}, options.config_path
@@ -783,7 +841,7 @@ def auth_login(ctx: typer.Context) -> None:
     """Authorize with OAuth2 and store the token in the system keyring."""
     options = _options(ctx)
     try:
-        name, profile = select_profile(load_config(options.config_path), options.profile_name)
+        name, profile = _select_effective_profile(options)
         _require_oauth2(name, profile)
         login_oauth(profile, typer.echo)
     except JmapvaultError as error:
@@ -796,7 +854,7 @@ def auth_logout(ctx: typer.Context) -> None:
     """Delete the stored OAuth2 token."""
     options = _options(ctx)
     try:
-        name, profile = select_profile(load_config(options.config_path), options.profile_name)
+        name, profile = _select_effective_profile(options)
         _require_oauth2(name, profile)
         removed = KeyringTokenStore(profile).delete()
     except JmapvaultError as error:
@@ -817,16 +875,21 @@ def auth_test(ctx: typer.Context) -> None:
     _with_session(_options(ctx), _print_session)
 
 
+def _select_effective_profile(options: Options) -> tuple[str, ProfileConfig]:
+    config = load_effective_config(options.config_path, options.profile_name)
+    return select_profile(config, options.profile_name)
+
+
 def _load_config(options: Options) -> Config:
     try:
-        return load_config(options.config_path)
+        return load_effective_config(options.config_path, options.profile_name)
     except JmapvaultError as error:
         raise _fail(str(error)) from error
 
 
 def _load_profile(options: Options) -> ProfileConfig:
     try:
-        _, profile = select_profile(load_config(options.config_path), options.profile_name)
+        _, profile = _select_effective_profile(options)
     except JmapvaultError as error:
         raise _fail(str(error)) from error
     return profile

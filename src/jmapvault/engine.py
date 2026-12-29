@@ -13,7 +13,7 @@ from jmap.core.session import CORE_URN, Session
 
 from jmapvault.config import ProfileConfig
 from jmapvault.errors import AuthenticationFailed, authentication_failure
-from jmapvault.exit_codes import ExitCode
+from jmapvault.exit_codes import ExitCode, worst_exit_code
 from jmapvault.lock import run_lock
 from jmapvault.runreport import (
     KEPT_RUNS,
@@ -147,10 +147,14 @@ async def run_backup(
     dry_run: bool,
     reporter: Reporter,
     repair: bool = False,
+    deadline: float | None = None,
 ) -> RunReport:
     """Run every configured, requested and advertised data type for the chosen accounts.
 
     With ``repair``, stored items whose files are missing are fetched again.
+
+    Past ``deadline``, a ``time.monotonic()`` value, the run stops where it is. What was
+    fetched is recorded but the sync state is not, so the next run fetches the rest.
 
     A dry run takes no lock, never calls ``begin_run`` and writes nothing: it reads an
     existing state.db read-only (immutable) and falls back to an in-memory database
@@ -162,12 +166,16 @@ async def run_backup(
     destination = profile.destination
     if dry_run:
         with _dry_run_state(destination) as state:
-            return await _execute(profile, client, state, only, True, reporter, syncers, repair)
+            return await _execute(
+                profile, client, state, only, True, reporter, syncers, repair, deadline
+            )
     with run_lock(destination), StateDB(state_db_path(destination)) as state:
         remove_stale_temp_files(destination)
         run_id = state.begin_run(dry_run=False)
         try:
-            report = await _execute(profile, client, state, only, False, reporter, syncers, repair)
+            report = await _execute(
+                profile, client, state, only, False, reporter, syncers, repair, deadline
+            )
         except BaseException as error:
             state.finish_run(
                 run_id,
@@ -204,6 +212,7 @@ async def _execute(
     reporter: Reporter,
     syncers: Mapping[str, Syncer],
     repair: bool,
+    deadline: float | None,
 ) -> RunReport:
     started_at = utc_now()
     reporter.log(f"jmapvault {_app_version()}: starting backup of {profile.user}")
@@ -234,9 +243,14 @@ async def _execute(
     fatal = False
     several_accounts = len({account_id for _, account_id in planned}) > 1
     reporter.log(f"connected: {len(planned)} data set(s) to back up")
+    unfinished: list[str] = []
     for syncer, account_id in planned:
+        key = stats_key(account_id, syncer.data_type)
+        if deadline is not None and time.monotonic() >= deadline:
+            unfinished.append(key)
+            continue
         type_stats = TypeStats()
-        stats[stats_key(account_id, syncer.data_type)] = type_stats
+        stats[key] = type_stats
         ctx = SyncContext(
             client=client,
             account_id=account_id,
@@ -253,13 +267,18 @@ async def _execute(
             repair=repair,
         )
         try:
-            await _run_syncer(syncer, ctx)
+            if not await _run_syncer(syncer, ctx, deadline):
+                unfinished.append(key)
         except AuthenticationFailed:
             fatal = True
             break
-    exit_code = ExitCode.PARTIAL if errors else ExitCode.OK
-    if fatal:
-        exit_code = ExitCode.FATAL
+    exit_code = worst_exit_code(
+        ExitCode.PARTIAL if errors else ExitCode.OK,
+        ExitCode.INCOMPLETE if unfinished else ExitCode.OK,
+        ExitCode.FATAL if fatal else ExitCode.OK,
+    )
+    if unfinished:
+        logger.warning("time is up; not finished: %s", ", ".join(unfinished))
     reporter.log(f"backup finished with {len(errors)} error(s)")
     return RunReport(
         started_at=started_at,
@@ -269,27 +288,32 @@ async def _execute(
         stats=stats,
         errors=errors,
         plan=plan_lines,
+        unfinished=unfinished,
     )
 
 
-async def _run_syncer(syncer: Syncer, ctx: SyncContext) -> None:
+async def _run_syncer(syncer: Syncer, ctx: SyncContext, deadline: float | None) -> bool:
+    """Returns whether the syncer got to its end, even with errors, before ``deadline``."""
     began = time.monotonic()
     label = f"{ctx.account_id} {ctx.data_type}"
     try:
-        ctx.reporter.log(f"{label}: planning")
-        plan = await syncer.plan(ctx)
-        if ctx.dry_run:
-            ctx.stats.new = plan.count
-            ctx.plan_lines.append(f"{ctx.account_id} {ctx.data_type}: {plan.summary}")
-        else:
-            ctx.reporter.log(f"{label}: {plan.summary}")
-            await syncer.apply(ctx, plan)
-            ctx.reporter.log(f"{label}: done in {time.monotonic() - began:.0f}s")
+        with anyio.move_on_after(None if deadline is None else deadline - began) as scope:
+            ctx.reporter.log(f"{label}: planning")
+            plan = await syncer.plan(ctx)
+            if ctx.dry_run:
+                ctx.stats.new = plan.count
+                ctx.plan_lines.append(f"{ctx.account_id} {ctx.data_type}: {plan.summary}")
+            else:
+                ctx.reporter.log(f"{label}: {plan.summary}")
+                await syncer.apply(ctx, plan)
+                ctx.reporter.log(f"{label}: done in {time.monotonic() - began:.0f}s")
+        return not scope.cancelled_caught
     except Exception as error:
         failure = authentication_failure(error)
         ctx.record_error(str(failure) if failure else describe_error(error))
         if failure:
             raise failure from error
+        return True
     finally:
         ctx.stats.duration = time.monotonic() - began
 

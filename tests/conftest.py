@@ -35,7 +35,14 @@ def fake_keyring():
 
 @pytest.fixture(autouse=True)
 def clean_env(monkeypatch, tmp_path):
-    for name in ("JMAPVAULT_PASSWORD", "JMAPVAULT_TOKEN", "JMAPVAULT_CONFIG"):
+    for name in (
+        "JMAPVAULT_PASSWORD",
+        "JMAPVAULT_TOKEN",
+        "JMAPVAULT_CONFIG",
+        "JMAPVAULT_USER",
+        "JMAPVAULT_DESTINATION",
+        "JMAPVAULT_SERVER",
+    ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "home" / ".config"))

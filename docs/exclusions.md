@@ -39,6 +39,9 @@ Patterns are matched case sensitively, with shell wildcards `*`, `?` and
   It warns about patterns and roles that match nothing.
   `jmapvault mailboxes` is short for `containers --type mail`.
   `backup --dry-run` shows how many new items would be skipped.
+- `backup` logs the same warning on every run, for each account, since a
+  mistyped pattern or a renamed folder means that it is backed up again. It
+  does not change the exit code.
 
 Items that are already in the backup when they become excluded (the config
 changed, the container was renamed, or the item was moved):

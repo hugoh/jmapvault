@@ -216,3 +216,28 @@ async def test_an_excluded_mailbox_deleted_on_the_server_does_not_list_everythin
 
     assert report.exit_code == 0, report.errors
     assert "Email/query" not in spam.methods_called()
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+async def test_rules_that_match_nothing_are_warned_about(spam, destination, caplog, dry_run):
+    profile = excluding(destination, "Spam", "Nope", roles=["trash"])
+
+    report = await backup(profile, dry_run=dry_run)
+
+    assert report.exit_code == 0
+    warnings = [record for record in caplog.records if record.levelname == "WARNING"]
+    assert [record.getMessage() for record in warnings] == [
+        "exclusion pattern 'Nope' matches none of the mailboxes",
+        "exclusion role trash matches none of the mailboxes",
+    ]
+    assert {(record.account, record.data_type) for record in warnings} == {("A1", "mail")}
+
+
+async def test_an_unmatched_rule_is_warned_about_on_every_run(spam, destination, caplog):
+    profile = excluding(destination, "Nope")
+    await backup(profile)
+    caplog.clear()
+
+    await backup(profile)
+
+    assert "'Nope' matches none" in caplog.text

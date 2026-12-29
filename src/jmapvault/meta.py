@@ -28,6 +28,15 @@ def ensure_meta(destination: Path, *, server: str | None, user: str) -> None:
     atomic_write_bytes(path, tomlkit.dumps(meta).encode())
 
 
+def prepare_destination(destination: Path, *, server: str | None, user: str) -> None:
+    """Start a backup in an absent or empty directory, or accept one already there."""
+    if not meta_path(destination).exists() and destination.exists() and any(destination.iterdir()):
+        raise ConfigError(
+            f"{destination} is not empty and holds no backup; choose an empty directory"
+        )
+    ensure_meta(destination, server=server, user=user)
+
+
 def check_meta(destination: Path, *, server: str | None, user: str) -> None:
     """Refuse a destination ``init`` never prepared: most likely a disk not mounted,
     where a run would silently start a new full backup."""
@@ -36,7 +45,7 @@ def check_meta(destination: Path, *, server: str | None, user: str) -> None:
         raise ConfigError(
             f"{destination} holds no backup ({META_DIR}/{META_FILE} is missing). If it is on "
             "another disk, check that it is mounted; to start a new backup there, run "
-            "`jmapvault --profile NAME init`"
+            "`jmapvault --profile NAME init` or `backup --init`"
         )
     _check_identity(path, server=server, user=user)
 
