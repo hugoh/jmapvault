@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   hk:
-    uses: hugoh/gh-workflows/.github/workflows/hk.yml@a685ca182ddd031c5e2855e0d4d0a806725a365f # v1.50.2
+    uses: hugoh/gh-workflows/.github/workflows/hk.yml@604384c62d85740168d7f96628d99eb33357367f # v1.58.3
     permissions:
       contents: read
       packages: read
@@ -51,7 +51,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: hugoh/gh-workflows/setup@a685ca182ddd031c5e2855e0d4d0a806725a365f # v1.50.2
+      - uses: hugoh/gh-workflows/setup@604384c62d85740168d7f96628d99eb33357367f # v1.58.3
 
       - name: Run the unit tests
         env:
@@ -70,7 +70,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: hugoh/gh-workflows/setup@a685ca182ddd031c5e2855e0d4d0a806725a365f # v1.50.2
+      - uses: hugoh/gh-workflows/setup@604384c62d85740168d7f96628d99eb33357367f # v1.58.3
 
       - name: Start Stalwart
         run: scripts/stalwart-test-server.sh start
@@ -81,7 +81,7 @@ jobs:
           uv run --locked pytest -m integration tests/integration -v
 
   site:
-    uses: hugoh/gh-workflows/.github/workflows/pages-build.yml@dc97bc8767de1fb20116293aa7fcb20fcdcf81df # v1.54.0
+    uses: hugoh/gh-workflows/.github/workflows/pages-build.yml@604384c62d85740168d7f96628d99eb33357367f # v1.58.3
     permissions:
       contents: read
 
@@ -102,7 +102,7 @@ jobs:
   release:
     needs: ci-gate
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
-    uses: hugoh/gh-workflows/.github/workflows/release.yml@a685ca182ddd031c5e2855e0d4d0a806725a365f # v1.50.2
+    uses: hugoh/gh-workflows/.github/workflows/release.yml@604384c62d85740168d7f96628d99eb33357367f # v1.58.3
     permissions:
       contents: write
       id-token: write
@@ -128,7 +128,7 @@ jobs:
           fetch-depth: 0
           ref: ${{ needs.release.outputs.tag }}
 
-      - uses: hugoh/gh-workflows/setup@a685ca182ddd031c5e2855e0d4d0a806725a365f # v1.50.2
+      - uses: hugoh/gh-workflows/setup@604384c62d85740168d7f96628d99eb33357367f # v1.58.3
 
       - name: Build package
         run: uv build
@@ -141,7 +141,7 @@ jobs:
   pages:
     needs: ci-gate
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    uses: hugoh/gh-workflows/.github/workflows/pages-deploy.yml@dc97bc8767de1fb20116293aa7fcb20fcdcf81df # v1.54.0
+    uses: hugoh/gh-workflows/.github/workflows/pages-deploy.yml@604384c62d85740168d7f96628d99eb33357367f # v1.58.3
     permissions:
       pages: write
       id-token: write
